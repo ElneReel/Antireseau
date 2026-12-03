@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Toolityy Suite — Bureautique, Messagerie &amp; Multimédia</title>
+  <link rel="stylesheet" href="./modules/styles.css" />
+</head>
+<body class="t365-body">
+  <div class="t365-shell" id="t365Shell">
+    <aside class="t365-rail" aria-label="Applications Toolityy Suite">
+      <div class="t365-brand" id="t365BrandHome" title="Toolityy Suite — Bureautique, Messagerie & Multimédia">
+        <img src="./icon.png" alt="Toolityy Suite" class="t365-brand-icon" />
+        <div class="t365-brand-text">
+          <strong>Toolityy Suite</strong>
+          <span>Bureautique &amp; Média</span>
+        </div>
+      </div>
+
+      <nav class="t365-nav">
+        <button type="button" class="t365-nav-btn active" data-app="home">
+          <span class="t365-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/><path d="M9 21v-6h6v6"/></svg></span><span>Accueil</span>
+        </button>
+
+        <div class="t365-nav-group">MESSAGERIE &amp; AGENDA</div>
+        <button type="button" class="t365-nav-btn" data-app="mail">
+          <span class="t365-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2.5"/><polyline points="22 6 12 13 2 6"/></svg></span><span>Messagerie</span>
+          <span class="t365-badge" id="navMailBadge" style="display:none;">0</span>
+        </button>
+        <button type="button" class="t365-nav-btn" data-app="calendar">
+          <span class="t365-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2.5"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span><span>Calendrier</span>
+        </button>
+        <button type="button" class="t365-nav-btn" data-app="contacts">
+          <span class="t365-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span><span>Contacts</span>
+        </button>
+        <button type="button" class="t365-nav-btn" data-app="notes">
+          <span class="t365-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span><span>Notes &amp; Tâches</span>
+        </button>
+
+        <div class="t365-nav-group">BUREAUTIQUE</div>
+        <button type="button" class="t365-nav-btn" data-app="docs">
+          <span class="t365-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg></span><span>Écrire</span>
+        </button>
+        <button type="button" class="t365-nav-btn" data-app="sheets">
+          <span class="t365-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/></svg></span><span>Tableur</span>
+        </button>
+        <button type="button" class="t365-nav-btn" data-app="slides">
+          <span class="t365-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/><polyline points="7 12 10 9 13 11 17 7"/></svg></span><span>Diaporama</span>
+        </button>
+        <button type="button" class="t365-nav-btn" data-app="pdf">
+          <span class="t365-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18l4-4-2-2-4 4v2h2z"/></svg></span><span>PDF</span>
+        </button>
+
+        <div class="t365-nav-group">MULTIMÉDIA &amp; OUTILS</div>
+        <button type="button" class="t365-nav-btn" data-app="photos">
+          <span class="t365-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg></span><span>Photos</span>
+        </button>
+        <button type="button" class="t365-nav-btn" data-app="media">
+          <span class="t365-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2.5"/><polygon points="10 9 16 12 10 15 10 9" fill="currentColor" stroke="none"/></svg></span><span>Vidéo</span>
+        </button>
+        <button type="button" class="t365-nav-btn" data-app="videoeditor">
+          <span class="t365-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/><line x1="6" y1="5" x2="6" y2="19"/><line x1="11" y1="5" x2="11" y2="19"/></svg></span><span>Montage Vidéo</span>
+        </button>
+        <button type="button" class="t365-nav-btn" data-app="music">
+          <span class="t365-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span><span>Musique Hi-Fi</span>
+        </button>
+        <button type="button" class="t365-nav-btn" data-app="cloud">
+          <span class="t365-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg></span><span>Mes Clouds</span>
+        </button>
+        <button type="button" class="t365-nav-btn" data-app="tvserver">
+          <span class="t365-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="15" rx="2"/><polyline points="17 2 12 7 7 2"/></svg></span><span>Serveur TV</span>
+        </button>
+        <button type="button" class="t365-nav-btn" data-app="drop">
+          <span class="t365-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/><path d="M2 8a15 15 0 0 1 0 8"/><path d="M22 8a15 15 0 0 0 0 8"/></svg></span><span>Toolityy Drop</span>
+        </button>
+        <button type="button" class="t365-nav-btn" data-app="toolbox">
+          <span class="t365-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg></span><span>Boîte à outils</span>
+        </button>
+      </nav>
+
+      <div class="t365-miniplayer" id="t365MiniPlayer" style="display:none;" title="Clic droit pour détacher dans une autre fenêtre">
+        <div id="t365MpVideoSlot" class="t365-mp-vslot" style="display:none;"></div>
+        <div class="t365-mp-head" id="t365MpOpen" title="Revenir au lecteur">
+          <span id="t365MpIcon" class="t365-mp-ic">🎵</span>
+          <div class="t365-mp-meta">
+            <strong id="t365MpTitle">—</strong>
+            <span id="t365MpTime">00:00 / 00:00</span>
+          </div>
+        </div>
+        <div class="t365-mp-prog"><div id="t365MpBar"></div></div>
+        <div class="t365-mp-btns">
+          <button type="button" id="t365MpPrev" title="Précédent">⏮</button>
+          <button type="button" id="t365MpPlay" title="Lecture / Pause">⏸</button>
+          <button type="button" id="t365MpNext" title="Suivant">⏭</button>
+          <button type="button" id="t365MpDetach" title="Détacher dans une autre fenêtre">🗗</button>
+          <button type="button" id="t365MpStop" title="Arrêter et fermer">✕</button>
+        </div>
+      </div>
+
+      <div class="t365-rail-footer">
+        <button type="button" class="t365-nav-btn" data-app="settings">
+          <span class="t365-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span><span>Paramètres</span>
+        </button>
+      </div>
+    </aside>
+
+    <div class="t365-main">
+      <header class="t365-topbar">
+        <div class="t365-topbar-left">
+          <h1 class="t365-app-title" id="t365AppTitle">Accueil</h1>
+        </div>
+        <div class="t365-topbar-right">
+          <button type="button" class="t365-top-btn" id="topCmdBtn" title="Recherche rapide dans toutes les applis, outils et fichiers (Ctrl+K)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg> <span>Ctrl+K</span></button>
+          <button type="button" class="t365-top-btn" id="topFocusBtn" title="Démarrer ou mettre en pause un minuteur de concentration (25 min)">⏱ Focus</button>
+          <button type="button" class="t365-top-btn" id="topNewWinBtn" title="Ouvrir l’outil actuel dans une deuxième fenêtre indépendante"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="14" height="14" rx="2"/><path d="M9 21h10a2 2 0 0 0 2-2V9"/></svg> Nouvelle fenêtre</button>
+          <button type="button" class="t365-top-btn" id="topPinWinBtn" title="Garder cette fenêtre toujours au premier plan"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg></button>
+          <button type="button" class="t365-top-btn" id="topOpenFileBtn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg> Ouvrir</button>
+          <button type="button" class="t365-top-btn" id="topDefaultAppsBtn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg> Par défaut</button>
+          <button type="button" class="t365-top-btn" id="topThemeBtn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg> Thème</button>
+        </div>
+      </header>
+
+      <main class="t365-stage">
+        <section class="t365-view active" id="view-home"></section>
+        <section class="t365-view" id="view-mail"></section>
+        <section class="t365-view" id="view-calendar"></section>
+        <section class="t365-view" id="view-contacts"></section>
+        <section class="t365-view" id="view-notes"></section>
+        <section class="t365-view t365-studio-view workspace-panel" id="view-docs"></section>
+        <section class="t365-view t365-studio-view workspace-panel" id="view-sheets"></section>
+        <section class="t365-view t365-studio-view workspace-panel" id="view-slides"></section>
+        <section class="t365-view t365-studio-view workspace-panel" id="view-pdf"></section>
+        <section class="t365-view" id="view-photos"></section>
+        <section class="t365-view" id="view-media"></section>
+        <section class="t365-view" id="view-videoeditor"></section>
+        <section class="t365-view" id="view-music"></section>
+        <section class="t365-view" id="view-cloud"></section>
+        <section class="t365-view" id="view-tvserver"></section>
+        <section class="t365-view" id="view-drop"></section>
+        <section class="t365-view" id="view-toolbox"></section>
+        <section class="t365-view" id="view-settings"></section>
+      </main>
+    </div>
+  </div>
+
+  <div class="t365-modal-backdrop" id="t365ModalBackdrop" style="display:none;">
+    <div class="t365-modal" id="t365ModalBox"></div>
+  </div>
+  <div class="t365-toast" id="t365Toast" role="status" aria-live="polite"></div>
+
+  <script src="./vendor/jszip.min.js"></script>
+  <script src="./vendor/purify.min.js"></script>
+  <script src="./vendor/pdf-lib.min.js"></script>
+  <script src="./vendor/pdf.min.js"></script>
+  <script src="./vendor/qrcode.js"></script>
+  <script src="./vendor/tesseract.min.js"></script>
+  <script src="./modules/pdf-studio.js"></script>
+  <script src="./modules/exif-studio.js"></script>
+  <script src="./modules/id-photo-studio.js"></script>
+  <script src="./modules/office-docs.js"></script>
+  <script src="./modules/office-slides.js"></script>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

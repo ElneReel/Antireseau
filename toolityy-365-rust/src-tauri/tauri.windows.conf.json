@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "resources": {
+      "libs/WebView2Loader.dll": "WebView2Loader.dll",
+      "libs/ffmpeg.exe": "ffmpeg.exe"
+    }
+  }
+}

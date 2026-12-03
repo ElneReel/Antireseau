@@ -1,0 +1,458 @@
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { open, save } from '@tauri-apps/plugin-dialog';
+import { openUrl } from '@tauri-apps/plugin-opener';
+
+export interface SysInfo {
+  version: string;
+  platform: string;
+  arch: string;
+  exePath: string;
+  appDataDir: string;
+  installDir: string;
+  documentsDir: string;
+}
+
+export interface FileReadDto {
+  path: string;
+  name: string;
+  size: number;
+  base64: string;
+}
+
+export interface RecentFile {
+  path: string;
+  name: string;
+  size: number;
+  openedAt: string;
+}
+
+export interface CalcResponse {
+  values: Record<string, string>;
+  numeric: Record<string, number>;
+  evaluated_count: number;
+  elapsed_us: number;
+}
+
+export interface DocxReadResult {
+  title: string;
+  html: string;
+  fonts: string[];
+  paragraph_count: number;
+  word_count: number;
+  elapsed_ms: number;
+}
+
+export interface DocxBlock {
+  kind: 'h1' | 'h2' | 'h3' | 'p' | 'li';
+  text: string;
+  font?: string;
+}
+
+export interface FreeFontInfo {
+  name: string;
+  category: string;
+  hint: string;
+  cached: boolean;
+}
+
+export interface LoadedFontFace {
+  family: string;
+  requestedFamily: string;
+  weight: string;
+  style: string;
+  format: string;
+  data_base64: string;
+}
+
+export interface EnsureFontResult {
+  requested: string;
+  resolved: string;
+  status: 'system' | 'cached' | 'downloaded' | 'fallback' | 'unavailable';
+  faces: LoadedFontFace[];
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  notes: string;
+  releasedAt: string;
+  downloadUrl: string;
+  online: boolean;
+}
+
+export interface SheetData {
+  name: string;
+  cells: Record<string, string>;
+}
+
+export interface XlsxReadResult {
+  title: string;
+  sheets: SheetData[];
+  total_cells: number;
+  elapsed_ms: number;
+}
+
+export interface PptxSlideData {
+  title: string;
+  body: string;
+}
+
+export interface PptxReadResult {
+  title: string;
+  slides: PptxSlideData[];
+  fonts: string[];
+  elapsed_ms: number;
+}
+
+export interface SupportedExt {
+  ext: string;
+  cat: string;
+  desc: string;
+}
+
+export interface VaultEntry {
+  id?: string;
+  title: string;
+  category: string;
+  username: string;
+  url: string;
+  password: string;
+  notes: string;
+  updated_at?: string;
+}
+
+export interface MailProvider {
+  label: string;
+  imapHost: string;
+  imapPort: number;
+  imapSecure: boolean;
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecure: boolean;
+  hint: string;
+}
+
+export interface MailAccount {
+  id?: string;
+  name: string;
+  email: string;
+  provider: string;
+  authType?: 'password' | 'oauth2';
+  imapHost: string;
+  imapPort: number;
+  imapSecure: boolean;
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecure: boolean;
+  signature?: string;
+  signatureHtml?: string;
+  replyTo?: string;
+  password?: string;
+}
+
+export interface InboxStatus {
+  messages: number;
+  unseen: number;
+  uidnext: number;
+}
+
+export interface MailFolder {
+  path: string;
+  name: string;
+  specialUse: string;
+}
+
+export interface MailAttachment {
+  idx: number;
+  filename: string;
+  contentType: string;
+  size: number;
+  contentBase64: string;
+}
+
+export interface MailMessage {
+  uid: number;
+  folder: string;
+  seen: boolean;
+  flagged: boolean;
+  from: string;
+  to: string;
+  cc?: string;
+  subject: string;
+  date: string;
+  snippet?: string;
+  html?: string;
+  text?: string;
+  attachments?: MailAttachment[];
+  accountId?: string;
+  accountEmail?: string;
+}
+
+export interface DiskSpaceReport {
+  folderPath: string;
+  totalBytes: number;
+  fileCount: number;
+  dirCount: number;
+  elapsedMs: number;
+  topSubfolders: { name: string; path: string; bytes: number; pct: number }[];
+  byCategory: { category: string; bytes: number; pct: number; count: number }[];
+  largestFiles: { name: string; path: string; ext: string; bytes: number }[];
+}
+
+export interface QuickDropStatus {
+  running: boolean;
+  port: number;
+  localIp: string;
+  pin: string;
+  pairUrl: string;
+  inboxDir: string;
+  sharedFiles: { id: number; name: string; path: string; size: number }[];
+  receivedFiles: { name: string; path: string; size: number; receivedAt: string }[];
+  sharedNote: string;
+}
+
+export interface SystemMonitor {
+  hostname: string;
+  username: string;
+  platform: string;
+  cpuModel: string;
+  cpuCores: number;
+  totalMem: number;
+  usedMem: number;
+  memPct: number;
+  uptimeSec: number;
+  appDataBytes: number;
+  appDataFiles: number;
+}
+
+export interface DupScanResult {
+  folderPath: string;
+  scannedFiles: number;
+  totalBytes: number;
+  reclaimableBytes: number;
+  elapsedMs: number;
+  groups: { hash: string; size: number; files: { path: string; name: string; size: number }[] }[];
+}
+
+export interface FolderFileEntry {
+  path: string;
+  name: string;
+  ext: string;
+  size: number;
+}
+
+export interface TaskManagerSnapshot {
+  hostname: string;
+  username: string;
+  platform: string;
+  cpuModel: string;
+  cpuCores: number;
+  cpuUsagePct: number;
+  cpuPerCore: number[];
+  cpuFreqMhz: number;
+  totalMem: number;
+  usedMem: number;
+  memPct: number;
+  uptimeSec: number;
+  gpus: { name: string; usagePct?: number | null; vramUsedMb?: number | null; vramTotalMb?: number | null; tempC?: number | null }[];
+  disks: { name: string; mount: string; totalBytes: number; availBytes: number; usedPct: number }[];
+  processes: { pid: number; name: string; cpu: number; memoryBytes: number; status: string }[];
+  processCount: number;
+}
+
+export interface SubtitleSearchHit {
+  title: string;
+  language: string;
+  fileName: string;
+  rating: string;
+  downloadUrl: string;
+}
+
+export interface CloudDrive {
+  id: string;
+  name: string;
+  provider: string;
+  icon: string;
+  path: string;
+  webUrl: string;
+  connected: boolean;
+}
+
+export interface CloudEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  size: number;
+  ext: string;
+  modified: string;
+}
+
+export interface LanServerStatus {
+  running: boolean;
+  port: number;
+  localIp: string;
+  webUrl: string;
+  m3uUrl: string;
+  dlnaName: string;
+  folders: string[];
+  itemCount: number;
+  videoCount: number;
+  audioCount: number;
+  photoCount: number;
+}
+
+export interface MediaProbeInfo {
+  durationSec: number;
+  videoCodec: string;
+  audioCodec: string;
+  recommendedMode: 'direct' | 'audio' | 'full';
+  ffmpegReady: boolean;
+}
+
+export interface VideoExportStatus {
+  running: boolean;
+  cancelled: boolean;
+  progress_pct: number;
+  elapsed_sec: number;
+  finished: boolean;
+  ok: boolean;
+  output_path: string;
+  message: string;
+}
+
+export interface SpeechSegment {
+  start_sec: number;
+  end_sec: number;
+}
+
+export const rustApi = {
+  toAssetUrl: (filePath: string) => convertFileSrc(filePath),
+  // System & Defaults
+  getSystemInfo: () => invoke<SysInfo>('sys_info'),
+  openAppDataFolder: () => invoke<boolean>('sys_open_appdata'),
+  showItemInFolder: (filePath: string) => invoke<boolean>('sys_show_in_folder', { filePath }),
+  trashItem: (filePath: string) => invoke<boolean>('sys_trash_item', { filePath }),
+  getSupportedExtensions: () => invoke<SupportedExt[]>('sys_supported_extensions'),
+  registerDefaultApps: () => invoke<{ ok: boolean; registeredCount: number; exePath: string }>('sys_register_defaults'),
+  openDefaultAppsSettings: () => invoke<boolean>('sys_open_defaults_settings'),
+  getSystemMonitor: () => invoke<SystemMonitor>('sys_monitor'),
+  getTaskManager: (includeGpu: boolean) => invoke<TaskManagerSnapshot>('sys_task_manager', { includeGpu }),
+  killProcess: (pid: number) => invoke<boolean>('sys_kill_process', { pid }),
+  listSiblingMedia: (filePath: string) => invoke<{ dir: string; files: FolderFileEntry[]; index: number; subtitles: FolderFileEntry[] }>('fs_list_sibling_media', { filePath }),
+  readTextFile: (filePath: string) => invoke<string>('fs_read_text', { filePath }),
+  searchSubtitles: (query: string, lang: string, videoPath?: string) => invoke<SubtitleSearchHit[]>('media_search_subtitles', { query, lang, videoPath: videoPath || null }),
+  downloadSubtitle: (downloadUrl: string, videoPath: string | null, lang: string) => invoke<{ savedPath: string; content: string }>('media_download_subtitle', { downloadUrl, videoPath, lang }),
+  mediaStreamUrl: (filePath: string) => invoke<string>('media_stream_url', { filePath }),
+  mediaLiveUrl: (filePath: string, startSec: number, mode: 'audio' | 'full') => invoke<string>('media_live_url', { filePath, startSec, mode }),
+  mediaProbe: (filePath: string) => invoke<MediaProbeInfo>('media_probe', { filePath }),
+  mediaFfmpegStatus: () => invoke<string | null>('media_ffmpeg_status'),
+  mediaInstallFfmpeg: () => invoke<string>('media_install_ffmpeg'),
+  mediaTranscodeCompatible: (filePath: string, forceFullVideo = false) => invoke<string>('media_transcode_compatible', { filePath, forceFullVideo }),
+  copyText: (text: string) => invoke<boolean>('sys_copy_text', { text }),
+  readClipboard: () => invoke<string>('sys_read_clipboard'),
+  takeStartupFile: () => invoke<FileReadDto | null>('sys_take_startup_file'),
+  openExternal: (url: string) => openUrl(url),
+
+  // Native Dialogs
+  pickFile: async (filters?: { name: string; extensions: string[] }[], multiple = false): Promise<string[]> => {
+    const res = await open({ multiple, directory: false, filters });
+    if (!res) return [];
+    return Array.isArray(res) ? res : [res];
+  },
+  pickFolder: async (): Promise<string | null> => {
+    const res = await open({ multiple: false, directory: true });
+    return typeof res === 'string' ? res : null;
+  },
+  saveFilePath: async (defaultPath: string, filters?: { name: string; extensions: string[] }[]): Promise<string | null> => {
+    return await save({ defaultPath, filters });
+  },
+
+  // HIGH-PERFORMANCE RUST ENGINES (Calc + .docx / .xlsx / .pptx!)
+  calcSheetRust: (cells: Record<string, string>) => invoke<CalcResponse>('rust_calc_sheet', { cells }),
+  readDocxRust: (filePath: string) => invoke<DocxReadResult>('rust_read_docx', { filePath }),
+  writeDocxRust: (filePath: string, blocks: DocxBlock[]) => invoke<number>('rust_write_docx', { filePath, blocks }),
+  readXlsxRust: (filePath: string) => invoke<XlsxReadResult>('rust_read_xlsx', { filePath }),
+  writeXlsxRust: (filePath: string, sheets: SheetData[]) => invoke<number>('rust_write_xlsx', { filePath, sheets }),
+  readPptxRust: (filePath: string) => invoke<PptxReadResult>('rust_read_pptx', { filePath }),
+  writePptxRust: (filePath: string, slides: PptxSlideData[]) => invoke<number>('rust_write_pptx', { filePath, slides }),
+
+  // Filesystem & Crypto & Rayon
+  readFileDirect: (filePath: string) => invoke<FileReadDto>('fs_read_direct', { filePath }),
+  writeBase64File: (filePath: string, base64Data: string) => invoke<number>('fs_write_base64', { filePath, base64Data }),
+  getRecents: () => invoke<RecentFile[]>('fs_get_recents'),
+  listSiblingImages: (filePath: string) => invoke<{ dir: string; files: FolderFileEntry[]; index: number }>('fs_list_siblings', { filePath }),
+  encryptDiskFile: (inputPath: string, outputPath: string, password: string) => invoke<number>('fs_encrypt_file', { inputPath, outputPath, password }),
+  decryptDiskFile: (inputPath: string, outputPath: string, password: string) => invoke<number>('fs_decrypt_file', { inputPath, outputPath, password }),
+  hashDiskFile: (filePath: string) => invoke<{ path: string; name: string; size: number; hashes: Record<string, string> }>('fs_hash_file', { filePath }),
+  scanDuplicates: (folderPath: string, recursive: boolean) => invoke<DupScanResult>('fs_scan_duplicates', { folderPath, recursive }),
+  listFolderRename: (folderPath: string, extFilter: string) => invoke<FolderFileEntry[]>('fs_list_rename', { folderPath, extFilter }),
+  executeRename: (operations: { from: string; to: string }[]) => invoke<{ ok: boolean; skipped: boolean; error?: string }[]>('fs_execute_rename', { operations }),
+  exportBackup: (filePath: string) => invoke<boolean>('fs_export_backup', { filePath }),
+  importBackup: (filePath: string) => invoke<boolean>('fs_import_backup', { filePath }),
+
+  // AppData Store & Encrypted Vault
+  storeGet: <T>(key: string, fallback: T) => invoke<T>('store_get', { key, fallback }),
+  storeSet: (key: string, value: unknown) => invoke<boolean>('store_set', { key, value }),
+  vaultList: () => invoke<VaultEntry[]>('vault_list'),
+  vaultSave: (entry: VaultEntry) => invoke<VaultEntry[]>('vault_save', { entry }),
+  vaultDelete: (id: string) => invoke<VaultEntry[]>('vault_delete', { id }),
+  vaultAuthenticate: (reason: string) => invoke<boolean>('vault_authenticate', { reason }),
+  vaultHasPin: () => invoke<boolean>('vault_has_pin'),
+  vaultSetPin: (pin: string) => invoke<boolean>('vault_set_pin', { pin }),
+  vaultVerifyPin: (pin: string) => invoke<boolean>('vault_verify_pin', { pin }),
+
+  // Native Rust Mail IMAP/SMTP
+  mailProviders: () => invoke<Record<string, MailProvider>>('mail_providers'),
+  mailGetAccounts: () => invoke<MailAccount[]>('mail_get_accounts'),
+  mailSaveAccount: (acc: MailAccount) => invoke<MailAccount>('mail_save_account', { acc }),
+  mailDeleteAccount: (id: string) => invoke<boolean>('mail_delete_account', { id }),
+  mailTestAccount: (acc: MailAccount) => invoke<boolean>('mail_test_account', { acc }),
+  mailListFolders: (accountId: string) => invoke<MailFolder[]>('mail_list_folders', { accountId }),
+  mailFetchMessages: (accountId: string, folder: string, limit: number) => invoke<MailMessage[]>('mail_fetch_messages', { accountId, folder, limit }),
+  mailFetchBody: (accountId: string, folder: string, uid: number) => invoke<MailMessage>('mail_fetch_body', { accountId, folder, uid }),
+  mailCheckStatus: (accountId: string, folder: string) => invoke<InboxStatus>('mail_check_status', { accountId, folder }),
+  mailOauthBrowserLogin: (provider: string, clientId: string, clientSecret: string) => invoke<string>('mail_oauth_browser_login', { provider, clientId, clientSecret }),
+  mailSend: (accountId: string, payload: { to: string; cc?: string; bcc?: string; replyTo?: string; fromOverride?: string; priority?: string; requestReadReceipt?: boolean; subject: string; text: string; html?: string; attachmentPaths?: string[] }) => invoke<string>('mail_send', { accountId, payload }),
+  mailDelete: (accountId: string, folder: string, uid: number) => invoke<boolean>('mail_delete', { accountId, folder, uid }),
+  mailMove: (accountId: string, fromFolder: string, toFolder: string, uid: number) => invoke<boolean>('mail_move_message', { accountId, fromFolder, toFolder, uid }),
+  mailCreateFolder: (accountId: string, folderName: string) => invoke<boolean>('mail_create_folder', { accountId, folderName }),
+  mailToggleFlag: (accountId: string, folder: string, uid: number, flagged: boolean) => invoke<boolean>('mail_toggle_flag', { accountId, folder, uid, flagged }),
+  mailSetSeen: (accountId: string, folder: string, uid: number, seen: boolean) => invoke<boolean>('mail_set_seen', { accountId, folder, uid, seen }),
+  mailOpenEml: (filePath: string) => invoke<MailMessage>('mail_open_eml', { filePath }),
+
+  // Free Fonts Catalog & Auto-Downloader + Update Checker
+  fontsListCatalog: () => invoke<FreeFontInfo[]>('fonts_list_catalog'),
+  fontsLoadCached: () => invoke<LoadedFontFace[]>('fonts_load_cached'),
+  fontsEnsure: (fontName: string) => invoke<EnsureFontResult>('fonts_ensure', { fontName }),
+  cloudListDrives: () => invoke<CloudDrive[]>('cloud_list_drives'),
+  cloudListDir: (dirPath: string) => invoke<CloudEntry[]>('cloud_list_dir', { dirPath }),
+  cloudOpenEmbedded: (id: string, title: string, url: string) => invoke<boolean>('cloud_open_embedded', { id, title, url }),
+  openAppWindow: (appId: string, title: string, mediaPath?: string | null, startSec?: number | null, compact = false) =>
+    invoke<boolean>('win_open_app_window', { appId, title, mediaPath: mediaPath || null, startSec: startSec ?? null, compact }),
+  setWindowAlwaysOnTop: (onTop: boolean) => invoke<boolean>('win_toggle_always_on_top', { onTop }),
+  lanMediaStatus: () => invoke<LanServerStatus>('lan_media_status'),
+  lanMediaStart: (folders: string[], port: number, name: string) => invoke<LanServerStatus>('lan_media_start', { folders, port, name }),
+  lanMediaStop: () => invoke<LanServerStatus>('lan_media_stop'),
+  analyzeDiskSpace: (folderPath: string) => invoke<DiskSpaceReport>('fs_analyze_space', { folderPath }),
+  shredFileSecure: (filePath: string) => invoke<boolean>('fs_shred_file', { filePath }),
+  dropStatus: () => invoke<QuickDropStatus>('drop_status'),
+  dropStart: (port = 8098) => invoke<QuickDropStatus>('drop_start', { port }),
+  dropStop: () => invoke<QuickDropStatus>('drop_stop'),
+  dropSetFiles: (paths: string[]) => invoke<QuickDropStatus>('drop_set_files', { paths }),
+  dropSetNote: (note: string) => invoke<QuickDropStatus>('drop_set_note', { note }),
+  dropOpenInbox: () => invoke<boolean>('drop_open_inbox'),
+  updaterCheck: () => invoke<UpdateCheckResult>('updater_check'),
+  updaterDownloadAndRun: (downloadUrl: string) => invoke<string>('updater_download_and_run', { downloadUrl }),
+  videoExportStatus: () => invoke<VideoExportStatus>('video_export_status'),
+  videoExportCancel: () => invoke<boolean>('video_export_cancel'),
+  videoSaveTempBlob: (bytes: number[], ext: string) => invoke<string>('video_save_temp_blob', { bytes, ext }),
+  videoExportFfmpeg: (args: {
+    inputPath: string; outputPath: string; format: string; width: number; height: number; fps: number; crf: number; durationSec: number; cleanupInput: boolean;
+  }) => invoke<VideoExportStatus>('video_export_ffmpeg', args),
+  videoGenerateProxy: (inputPath: string) => invoke<string>('video_generate_proxy', { inputPath }),
+  videoExtractPeaks: (inputPath: string, bins = 96) => invoke<number[]>('video_extract_peaks', { inputPath, bins }),
+  videoDetectSpeech: (inputPath: string) => invoke<SpeechSegment[]>('video_detect_speech', { inputPath }),
+  fetchSoutienModels: () => invoke<string>('docs_fetch_soutien_models'),
+  getCachedSoutienModels: () => invoke<string | null>('docs_get_cached_soutien_models')
+};

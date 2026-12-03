@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+
+PackageIdentifier: Toolityy.Suite
+PackageVersion: 1.0.7
+InstallerLocale: fr-FR
+Platform:
+  - Windows.Desktop
+MinimumOSVersion: 10.0.17763.0
+InstallerType: nullsoft
+Scope: machine
+InstallModes:
+  - interactive
+  - silent
+UpgradeBehavior: install
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://toolityy.com/downloads/Toolityy-Suite-Setup.exe
+    InstallerSha256: AA1682C5943DCA77D0D161CD7481AE4F1F6978EE90068484D48C860D09C63351
+ManifestType: installer
+ManifestVersion: 1.6.0

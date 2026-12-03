@@ -1,0 +1,832 @@
+use crate::store;
+use serde::Serialize;
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
+use std::thread;
+use std::time::Instant;
+
+static STREAM_PORT: OnceLock<u16> = OnceLock::new();
+
+fn mime_for_ext(path: &str) -> &'static str {
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mkv" => "video/x-matroska",
+        "mov" => "video/quicktime",
+        "avi" => "video/x-msvideo",
+        "wmv" => "video/x-ms-wmv",
+        "ogv" => "video/ogg",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        "ogg" | "opus" => "audio/ogg",
+        "m4a" | "aac" => "audio/mp4",
+        _ => "application/octet-stream",
+    }
+}
+
+fn url_decode(s: &str) -> String {
+    let mut bytes = Vec::with_capacity(s.len());
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(val) = u8::from_str_radix(&String::from_utf8_lossy(&b[i + 1..i + 3]), 16) {
+                bytes.push(val);
+                i += 3;
+                continue;
+            }
+        } else if b[i] == b'+' {
+            bytes.push(b' ');
+            i += 1;
+            continue;
+        }
+        bytes.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&bytes).to_string()
+}
+
+fn handle_stream_client(mut stream: TcpStream) {
+    let mut req_buf = [0u8; 4096];
+    let Ok(n) = stream.read(&mut req_buf) else { return; };
+    if n == 0 { return; }
+    let req_str = String::from_utf8_lossy(&req_buf[..n]);
+    let mut lines = req_str.lines();
+    let first = lines.next().unwrap_or("");
+    let mut parts = first.split_whitespace();
+    let method = parts.next().unwrap_or("GET");
+    let target = parts.next().unwrap_or("/");
+
+    if method == "OPTIONS" {
+        let _ = stream.write_all(
+            b"HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: Range\r\n\r\n",
+        );
+        return;
+    }
+
+    let path_param = target
+        .split_once("path=")
+        .map(|(_, v)| url_decode(v.split('&').next().unwrap_or("")))
+        .unwrap_or_default();
+
+    if target.starts_with("/live") {
+        let start_sec = target
+            .split_once("&t=")
+            .or_else(|| target.split_once("?t="))
+            .and_then(|(_, v)| v.split('&').next())
+            .and_then(|s| s.parse::<f64>().ok())
+            .unwrap_or(0.0)
+            .max(0.0);
+        let mode = target
+            .split_once("&mode=")
+            .or_else(|| target.split_once("?mode="))
+            .and_then(|(_, v)| v.split('&').next())
+            .unwrap_or("audio");
+        handle_live_ffmpeg_stream(stream, &path_param, start_sec, mode);
+        return;
+    }
+
+    let Ok(mut file) = File::open(&path_param) else {
+        let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\n\r\n");
+        return;
+    };
+    let Ok(meta) = file.metadata() else { return; };
+    let total = meta.len();
+    let mime = mime_for_ext(&path_param);
+
+    let mut range_hdr: Option<&str> = None;
+    for l in lines {
+        if l.to_ascii_lowercase().starts_with("range:") {
+            range_hdr = l.split_once(':').map(|x| x.1.trim());
+            break;
+        }
+    }
+
+    let (start, end, is_partial) = if let Some(rh) = range_hdr {
+        if let Some(spec) = rh.strip_prefix("bytes=") {
+            let (s_str, e_str) = spec.split_once('-').unwrap_or(("0", ""));
+            let s = s_str.trim().parse::<u64>().unwrap_or(0).min(total.saturating_sub(1));
+            let e = if e_str.trim().is_empty() {
+                total.saturating_sub(1)
+            } else {
+                e_str.trim().parse::<u64>().unwrap_or(total.saturating_sub(1)).min(total.saturating_sub(1))
+            };
+            if e >= s { (s, e, true) } else { (0, total.saturating_sub(1), false) }
+        } else {
+            (0, total.saturating_sub(1), false)
+        }
+    } else {
+        (0, total.saturating_sub(1), false)
+    };
+
+    let content_len = if total == 0 { 0 } else { end - start + 1 };
+    let header = if is_partial {
+        format!(
+            "HTTP/1.1 206 Partial Content\r\nContent-Type: {}\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+            mime, content_len, start, end, total
+        )
+    } else {
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+            mime, content_len
+        )
+    };
+
+    if stream.write_all(header.as_bytes()).is_err() { return; }
+    if method == "HEAD" || content_len == 0 { return; }
+
+    if file.seek(SeekFrom::Start(start)).is_err() { return; }
+    let mut remaining = content_len;
+    let mut buf = [0u8; 65536];
+    while remaining > 0 {
+        let to_read = (remaining as usize).min(buf.len());
+        let Ok(r) = file.read(&mut buf[..to_read]) else { break; };
+        if r == 0 { break; }
+        if stream.write_all(&buf[..r]).is_err() { break; }
+        remaining -= r as u64;
+    }
+}
+
+fn handle_live_ffmpeg_stream(mut stream: TcpStream, file_path: &str, start_sec: f64, mode: &str) {
+    let Some(ffmpeg) = find_ffmpeg() else {
+        let _ = stream.write_all(b"HTTP/1.1 503 Service Unavailable\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\n\r\n");
+        return;
+    };
+    if !Path::new(file_path).exists() {
+        let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\n\r\n");
+        return;
+    }
+
+    let mut cmd = Command::new(&ffmpeg);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+
+    cmd.arg("-hide_banner").arg("-loglevel").arg("error");
+    if start_sec > 0.1 {
+        cmd.args(["-noaccurate_seek", "-ss", &format!("{:.3}", start_sec)]);
+    }
+    cmd.args(["-fflags", "+genpts+discardcorrupt", "-i", file_path]);
+
+    if mode == "full" {
+        cmd.args([
+            "-map", "0:v:0?", "-map", "0:a:0?",
+            "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-crf", "23", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k", "-ac", "2",
+            "-avoid_negative_ts", "make_zero",
+            "-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+            "pipe:1",
+        ]);
+    } else {
+        // Ultra-fast live transmux: copy video intact (0% CPU!) + live transcode audio (AC3/DTS/TrueHD -> AAC)
+        cmd.args([
+            "-map", "0:v:0?", "-map", "0:a:0?",
+            "-c:v", "copy",
+            "-c:a", "aac", "-b:a", "192k", "-ac", "2",
+            "-avoid_negative_ts", "make_zero",
+            "-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+            "pipe:1",
+        ]);
+    }
+
+    cmd.stdout(Stdio::piped()).stderr(Stdio::null());
+    let Ok(mut child) = cmd.spawn() else {
+        let _ = stream.write_all(b"HTTP/1.1 500 Internal Server Error\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\n\r\n");
+        return;
+    };
+
+    let header = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nAccess-Control-Allow-Origin: *\r\nTransfer-Encoding: chunked\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+    if stream.write_all(header.as_bytes()).is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+        return;
+    }
+
+    if let Some(mut stdout) = child.stdout.take() {
+        let mut buf = [0u8; 32768];
+        loop {
+            match stdout.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let prefix = format!("{:X}\r\n", n);
+                    if stream.write_all(prefix.as_bytes()).is_err()
+                        || stream.write_all(&buf[..n]).is_err()
+                        || stream.write_all(b"\r\n").is_err()
+                    {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        let _ = stream.write_all(b"0\r\n\r\n");
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MediaProbeInfo {
+    #[serde(rename = "durationSec")]
+    pub duration_sec: f64,
+    #[serde(rename = "videoCodec")]
+    pub video_codec: String,
+    #[serde(rename = "audioCodec")]
+    pub audio_codec: String,
+    #[serde(rename = "recommendedMode")]
+    pub recommended_mode: String, // "direct" | "audio" | "full"
+    #[serde(rename = "ffmpegReady")]
+    pub ffmpeg_ready: bool,
+}
+
+fn url_encode_path(file_path: &str) -> String {
+    let mut enc = String::new();
+    for b in file_path.as_bytes() {
+        if b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_' || *b == b'.' {
+            enc.push(*b as char);
+        } else {
+            enc.push_str(&format!("%{:02X}", b));
+        }
+    }
+    enc
+}
+
+pub fn get_live_stream_url(file_path: &str, start_sec: f64, mode: &str) -> String {
+    let port = ensure_stream_server();
+    let m = if mode == "full" { "full" } else { "audio" };
+    format!("http://127.0.0.1:{}/live?path={}&t={:.3}&mode={}", port, url_encode_path(file_path), start_sec.max(0.0), m)
+}
+
+pub fn probe_media_info(file_path: &str) -> MediaProbeInfo {
+    let ext = Path::new(file_path)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let native_container = matches!(ext.as_str(), "mp4" | "m4v" | "webm" | "mp3" | "wav" | "flac" | "ogg" | "m4a" | "aac" | "opus");
+    let Some(ffmpeg) = find_ffmpeg() else {
+        return MediaProbeInfo {
+            duration_sec: 0.0,
+            video_codec: String::new(),
+            audio_codec: String::new(),
+            recommended_mode: if native_container { "direct".into() } else { "full".into() },
+            ffmpeg_ready: false,
+        };
+    };
+
+    let mut cmd = Command::new(&ffmpeg);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let out = cmd.args(["-hide_banner", "-i", file_path]).output();
+    let stderr = out.map(|o| String::from_utf8_lossy(&o.stderr).to_string()).unwrap_or_default();
+
+    let mut duration_sec = 0.0;
+    let mut video_codec = String::new();
+    let mut audio_codec = String::new();
+
+    for line in stderr.lines() {
+        let trimmed = line.trim();
+        if duration_sec == 0.0 {
+            if let Some(pos) = trimmed.find("Duration:") {
+                let rest = trimmed[pos + 9..].trim();
+                let dur_token = rest.split(',').next().unwrap_or("").trim();
+                let parts: Vec<&str> = dur_token.split(':').collect();
+                if parts.len() == 3 {
+                    let h = parts[0].parse::<f64>().unwrap_or(0.0);
+                    let m = parts[1].parse::<f64>().unwrap_or(0.0);
+                    let s = parts[2].parse::<f64>().unwrap_or(0.0);
+                    duration_sec = h * 3600.0 + m * 60.0 + s;
+                }
+            }
+        }
+        if video_codec.is_empty() && trimmed.contains("Video:") {
+            if let Some(pos) = trimmed.find("Video:") {
+                let rest = trimmed[pos + 6..].trim();
+                let tok = rest.split(|c: char| c == ',' || c == ' ' || c == '(').next().unwrap_or("").to_ascii_lowercase();
+                if !matches!(tok.as_str(), "mjpeg" | "png" | "bmp") {
+                    video_codec = tok;
+                }
+            }
+        }
+        if audio_codec.is_empty() && trimmed.contains("Audio:") {
+            if let Some(pos) = trimmed.find("Audio:") {
+                let rest = trimmed[pos + 6..].trim();
+                audio_codec = rest.split(|c: char| c == ',' || c == ' ' || c == '(').next().unwrap_or("").to_ascii_lowercase();
+            }
+        }
+    }
+
+    let video_native = video_codec.is_empty() || matches!(video_codec.as_str(), "h264" | "vp8" | "vp9" | "av1");
+    let video_mp4_copyable = video_codec == "h264";
+    let audio_native = audio_codec.is_empty() || matches!(audio_codec.as_str(), "aac" | "mp3" | "opus" | "vorbis" | "flac") || audio_codec.starts_with("pcm_");
+
+    let recommended_mode = if native_container && video_native && audio_native {
+        "direct".to_string()
+    } else if video_mp4_copyable {
+        "audio".to_string()
+    } else if video_codec.is_empty() && audio_native && native_container {
+        "direct".to_string()
+    } else {
+        "full".to_string()
+    };
+
+    MediaProbeInfo {
+        duration_sec,
+        video_codec,
+        audio_codec,
+        recommended_mode,
+        ffmpeg_ready: true,
+    }
+}
+
+pub fn ensure_stream_server() -> u16 {
+    *STREAM_PORT.get_or_init(|| {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind media stream server");
+        let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+        thread::spawn(move || {
+            for conn in listener.incoming().flatten() {
+                thread::spawn(move || handle_stream_client(conn));
+            }
+        });
+        port
+    })
+}
+
+pub fn get_stream_url(file_path: &str) -> String {
+    let port = ensure_stream_server();
+    let mut enc = String::new();
+    for b in file_path.as_bytes() {
+        if b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_' || *b == b'.' {
+            enc.push(*b as char);
+        } else {
+            enc.push_str(&format!("%{:02X}", b));
+        }
+    }
+    format!("http://127.0.0.1:{}/stream?path={}", port, enc)
+}
+
+// =========================================================================
+// FFMPEG UNIVERSAL CODEC SUPPORT (H.265/HEVC, AC3, DTS, AVI, WMV, MKV)
+// =========================================================================
+fn local_ffmpeg_path() -> PathBuf {
+    let dir = store::get_appdata_root().join("bin");
+    let _ = fs::create_dir_all(&dir);
+    #[cfg(target_os = "windows")]
+    return dir.join("ffmpeg.exe");
+    #[cfg(not(target_os = "windows"))]
+    return dir.join("ffmpeg");
+}
+
+pub fn find_ffmpeg() -> Option<String> {
+    let bin_name = if cfg!(target_os = "windows") { "ffmpeg.exe" } else { "ffmpeg" };
+    // 1. Bundled offline ffmpeg right next to toolityy-suite.exe (100% offline!)
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let bundled = dir.join(bin_name);
+            if bundled.exists() {
+                return Some(bundled.to_string_lossy().to_string());
+            }
+            let res_bundled = dir.join("libs").join(bin_name);
+            if res_bundled.exists() {
+                return Some(res_bundled.to_string_lossy().to_string());
+            }
+        }
+    }
+    // 2. AppData fallback
+    let local = local_ffmpeg_path();
+    if local.exists() {
+        return Some(local.to_string_lossy().to_string());
+    }
+    // 3. System PATH fallback
+    let mut cmd = Command::new(bin_name);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    if cmd.arg("-version").output().map(|o| o.status.success()).unwrap_or(false) {
+        return Some(bin_name.to_string());
+    }
+    None
+}
+
+pub fn install_ffmpeg_local() -> Result<String, String> {
+    if let Some(p) = find_ffmpeg() {
+        return Ok(p);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        // Download official lightweight static ffmpeg.exe build from GitHub (ffbinaries / gyan) via PowerShell Expand-Archive
+        let bin_dir = store::get_appdata_root().join("bin");
+        let _ = fs::create_dir_all(&bin_dir);
+        let ps_script = format!(
+            "$ProgressPreference='SilentlyContinue'; $zip = Join-Path $env:TEMP 'ffmpeg-toolityy.zip'; \
+             Invoke-WebRequest -Uri 'https://github.com/ffbinaries/ffbinaries-prebuilt/releases/download/v6.1/ffmpeg-6.1-win-64.zip' -OutFile $zip -UseBasicParsing; \
+             Expand-Archive -Path $zip -DestinationPath '{}' -Force; \
+             Remove-Item $zip -Force",
+            bin_dir.to_string_lossy().replace('\'', "''")
+        );
+        let out = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &ps_script])
+            .output()
+            .map_err(|e| format!("Téléchargement impossible : {}", e))?;
+        if !out.status.success() {
+            return Err(format!("Échec installation FFmpeg : {}", String::from_utf8_lossy(&out.stderr)));
+        }
+        let target = local_ffmpeg_path();
+        if target.exists() {
+            return Ok(target.to_string_lossy().to_string());
+        }
+        return Err("FFmpeg introuvable après extraction.".into());
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err("Veuillez installer ffmpeg via votre gestionnaire de paquets (brew install ffmpeg / apt install ffmpeg).".into())
+    }
+}
+
+pub fn transcode_for_playback(input_path: &str, force_full_video: bool) -> Result<String, String> {
+    let ffmpeg = find_ffmpeg().ok_or_else(|| "FFMPEG_MISSING".to_string())?;
+    let cache_dir = store::get_appdata_root().join("media-cache");
+    let _ = fs::create_dir_all(&cache_dir);
+
+    // Deterministic cache key based on path + file size + mode
+    let meta = fs::metadata(input_path).map_err(|e| e.to_string())?;
+    let key = format!("{}_{}_{}.mp4", input_path, meta.len(), if force_full_video { "full" } else { "fast" });
+    let mut hash: u64 = 14695981039346656037;
+    for b in key.as_bytes() {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(1099511628211);
+    }
+    let out_path = cache_dir.join(format!("{:016x}.mp4", hash));
+    if out_path.exists() && fs::metadata(&out_path).map(|m| m.len() > 10_000).unwrap_or(false) {
+        return Ok(out_path.to_string_lossy().to_string());
+    }
+
+    let out_str = out_path.to_string_lossy().to_string();
+    let mut cmd = Command::new(&ffmpeg);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+
+    if force_full_video {
+        // Re-encode both video (H.264) and audio (AAC) for AVI/WMV/HEVC/H.265
+        cmd.args([
+            "-y", "-i", input_path,
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k", "-ac", "2",
+            "-movflags", "+faststart",
+            &out_str,
+        ]);
+    } else {
+        // Try fast copy of video + transcode audio to AAC (fixes 90% of MKV with AC3/DTS sound in seconds!)
+        cmd.args([
+            "-y", "-i", input_path,
+            "-c:v", "copy",
+            "-c:a", "aac", "-b:a", "192k", "-ac", "2",
+            "-movflags", "+faststart",
+            &out_str,
+        ]);
+    }
+
+    let res = cmd.output().map_err(|e| format!("Erreur conversion : {}", e))?;
+    if !res.status.success() && !force_full_video {
+        // Fallback to full video+audio transcode if stream copy wasn't MP4-compatible
+        return transcode_for_playback(input_path, true);
+    }
+    if !res.status.success() {
+        return Err(format!("Conversion impossible : {}", String::from_utf8_lossy(&res.stderr).lines().last().unwrap_or("erreur")));
+    }
+    Ok(out_str)
+}
+
+#[derive(Serialize, Clone, Default)]
+pub struct VideoExportStatus {
+    pub running: bool,
+    pub cancelled: bool,
+    pub progress_pct: f64,
+    pub elapsed_sec: f64,
+    pub finished: bool,
+    pub ok: bool,
+    pub output_path: String,
+    pub message: String,
+}
+
+#[derive(Serialize, Clone)]
+pub struct SpeechSegment {
+    pub start_sec: f64,
+    pub end_sec: f64,
+}
+
+static EXPORT_STATE: OnceLock<Mutex<VideoExportStatus>> = OnceLock::new();
+static EXPORT_PID: OnceLock<Mutex<Option<u32>>> = OnceLock::new();
+
+fn export_state() -> &'static Mutex<VideoExportStatus> {
+    EXPORT_STATE.get_or_init(|| Mutex::new(VideoExportStatus::default()))
+}
+
+fn export_pid() -> &'static Mutex<Option<u32>> {
+    EXPORT_PID.get_or_init(|| Mutex::new(None))
+}
+
+pub fn get_video_export_status() -> VideoExportStatus {
+    export_state().lock().map(|g| g.clone()).unwrap_or_default()
+}
+
+pub fn cancel_video_export() -> bool {
+    if let Ok(mut st) = export_state().lock() {
+        st.cancelled = true;
+        st.message = "Annulation en cours…".into();
+    }
+    if let Ok(mut pid_guard) = export_pid().lock() {
+        if let Some(pid) = pid_guard.take() {
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                let _ = Command::new("taskkill")
+                    .args(["/PID", &pid.to_string(), "/F", "/T"])
+                    .creation_flags(0x08000000)
+                    .output();
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                let _ = Command::new("kill").args(["-9", &pid.to_string()]).output();
+            }
+            return true;
+        }
+    }
+    false
+}
+
+pub fn save_temp_video_blob(bytes: Vec<u8>, ext: &str) -> Result<String, String> {
+    let dir = store::get_appdata_root().join("media-cache").join("tmp");
+    let _ = fs::create_dir_all(&dir);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let path = dir.join(format!("render_{}.{}", stamp, ext.trim_start_matches('.')));
+    fs::write(&path, &bytes).map_err(|e| format!("Écriture temporaire impossible : {}", e))?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+pub fn run_video_export_ffmpeg(
+    input_path: String,
+    output_path: String,
+    format: String,
+    width: u32,
+    height: u32,
+    fps: u32,
+    crf: u32,
+    duration_sec: f64,
+    cleanup_input: bool,
+) -> Result<VideoExportStatus, String> {
+    let ffmpeg = find_ffmpeg().ok_or_else(|| "FFMPEG_MISSING".to_string())?;
+    let started = Instant::now();
+    if let Ok(mut st) = export_state().lock() {
+        *st = VideoExportStatus {
+            running: true,
+            cancelled: false,
+            progress_pct: 0.0,
+            elapsed_sec: 0.0,
+            finished: false,
+            ok: false,
+            output_path: output_path.clone(),
+            message: "Encodage FFmpeg démarré…".into(),
+        };
+    }
+
+    let mut cmd = Command::new(&ffmpeg);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+
+    let scale_vf = format!("scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2", width, height, width, height);
+    let crf_str = crf.clamp(12, 36).to_string();
+    let fps_str = fps.clamp(15, 60).to_string();
+
+    let mut args: Vec<String> = vec!["-y".into(), "-i".into(), input_path.clone()];
+    match format.as_str() {
+        "mp4_hevc" => {
+            args.extend(["-vf".into(), scale_vf, "-r".into(), fps_str, "-c:v".into(), "libx265".into(), "-preset".into(), "fast".into(), "-crf".into(), crf_str, "-pix_fmt".into(), "yuv420p".into(), "-c:a".into(), "aac".into(), "-b:a".into(), "192k".into(), "-movflags".into(), "+faststart".into()]);
+        }
+        "gif" => {
+            args.extend(["-vf".into(), format!("{},fps={},split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse", scale_vf, fps.clamp(8, 24))]);
+        }
+        "mp3" => {
+            args.extend(["-vn".into(), "-c:a".into(), "libmp3lame".into(), "-b:a".into(), "256k".into()]);
+        }
+        "wav" => {
+            args.extend(["-vn".into(), "-c:a".into(), "pcm_s16le".into()]);
+        }
+        "webm" => {
+            args.extend(["-vf".into(), scale_vf, "-r".into(), fps_str, "-c:v".into(), "libvpx-vp9".into(), "-crf".into(), crf_str, "-b:v".into(), "0".into(), "-c:a".into(), "libopus".into()]);
+        }
+        _ => {
+            args.extend(["-vf".into(), scale_vf, "-r".into(), fps_str, "-c:v".into(), "libx264".into(), "-preset".into(), "veryfast".into(), "-crf".into(), crf_str, "-pix_fmt".into(), "yuv420p".into(), "-c:a".into(), "aac".into(), "-b:a".into(), "192k".into(), "-movflags".into(), "+faststart".into()]);
+        }
+    }
+    args.extend(["-progress".into(), "pipe:1".into(), "-nostats".into(), output_path.clone()]);
+
+    cmd.args(&args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| format!("Démarrage FFmpeg impossible : {}", e))?;
+    if let Ok(mut pid_guard) = export_pid().lock() {
+        *pid_guard = Some(child.id());
+    }
+
+    if let Some(stdout) = child.stdout.take() {
+        let reader = BufReader::new(stdout);
+        let dur_us = (duration_sec.max(0.5) * 1_000_000.0) as f64;
+        for line in reader.lines().map_while(Result::ok) {
+            if let Some(us_str) = line.strip_prefix("out_time_us=") {
+                if let Ok(us) = us_str.trim().parse::<f64>() {
+                    let pct = ((us / dur_us) * 100.0).clamp(0.0, 99.0);
+                    if let Ok(mut st) = export_state().lock() {
+                        st.progress_pct = pct;
+                        st.elapsed_sec = started.elapsed().as_secs_f64();
+                        st.message = format!("Encodage {} %…", pct.round());
+                    }
+                }
+            }
+        }
+    }
+
+    let status = child.wait().map_err(|e| e.to_string())?;
+    if let Ok(mut pid_guard) = export_pid().lock() {
+        *pid_guard = None;
+    }
+    if cleanup_input {
+        let _ = fs::remove_file(&input_path);
+    }
+
+    let was_cancelled = export_state().lock().map(|g| g.cancelled).unwrap_or(false);
+    if was_cancelled {
+        let _ = fs::remove_file(&output_path);
+        let res = VideoExportStatus {
+            running: false,
+            cancelled: true,
+            progress_pct: 0.0,
+            elapsed_sec: started.elapsed().as_secs_f64(),
+            finished: true,
+            ok: false,
+            output_path,
+            message: "Exportation annulée par l’utilisateur.".into(),
+        };
+        if let Ok(mut st) = export_state().lock() { *st = res.clone(); }
+        return Ok(res);
+    }
+
+    let valid_file = status.success() && fs::metadata(&output_path).map(|m| m.len() > 1000).unwrap_or(false);
+    let final_state = if valid_file {
+        VideoExportStatus {
+            running: false,
+            cancelled: false,
+            progress_pct: 100.0,
+            elapsed_sec: started.elapsed().as_secs_f64(),
+            finished: true,
+            ok: true,
+            output_path,
+            message: "Exportation terminée et vérifiée !".into(),
+        }
+    } else {
+        VideoExportStatus {
+            running: false,
+            cancelled: false,
+            progress_pct: 0.0,
+            elapsed_sec: started.elapsed().as_secs_f64(),
+            finished: true,
+            ok: false,
+            output_path,
+            message: "Échec lors de l’encodage FFmpeg.".into(),
+        }
+    };
+    if let Ok(mut st) = export_state().lock() { *st = final_state.clone(); }
+    Ok(final_state)
+}
+
+pub fn generate_video_proxy(input_path: &str) -> Result<String, String> {
+    let ffmpeg = find_ffmpeg().ok_or_else(|| "FFMPEG_MISSING".to_string())?;
+    let dir = store::get_appdata_root().join("media-cache").join("proxies");
+    let _ = fs::create_dir_all(&dir);
+    let meta = fs::metadata(input_path).map_err(|e| e.to_string())?;
+    let key = format!("proxy_{}_{}", input_path, meta.len());
+    let mut hash: u64 = 14695981039346656037;
+    for b in key.as_bytes() { hash ^= *b as u64; hash = hash.wrapping_mul(1099511628211); }
+    let out_path = dir.join(format!("{:016x}_720p.mp4", hash));
+    if out_path.exists() && fs::metadata(&out_path).map(|m| m.len() > 10_000).unwrap_or(false) {
+        return Ok(out_path.to_string_lossy().to_string());
+    }
+    let out_str = out_path.to_string_lossy().to_string();
+    let mut cmd = Command::new(&ffmpeg);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    cmd.args([
+        "-y", "-i", input_path,
+        "-vf", "scale='min(1280,iw)':-2",
+        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "128k",
+        &out_str,
+    ]);
+    let res = cmd.output().map_err(|e| e.to_string())?;
+    if !res.status.success() {
+        return Err("Création du proxy impossible.".into());
+    }
+    Ok(out_str)
+}
+
+fn extract_pcm_8k_mono(input_path: &str) -> Result<Vec<i16>, String> {
+    let ffmpeg = find_ffmpeg().ok_or_else(|| "FFMPEG_MISSING".to_string())?;
+    let mut cmd = Command::new(&ffmpeg);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    cmd.args(["-i", input_path, "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"]);
+    let out = cmd.output().map_err(|e| e.to_string())?;
+    if !out.status.success() || out.stdout.len() < 4 {
+        return Err("Aucune piste audio exploitable.".into());
+    }
+    let samples: Vec<i16> = out
+        .stdout
+        .chunks_exact(2)
+        .map(|c| i16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    Ok(samples)
+}
+
+pub fn extract_audio_waveform_peaks(input_path: &str, bins: usize) -> Result<Vec<f32>, String> {
+    let samples = extract_pcm_8k_mono(input_path)?;
+    let n = bins.clamp(16, 400);
+    let step = (samples.len() / n).max(1);
+    let mut peaks = Vec::with_capacity(n);
+    for chunk in samples.chunks(step).take(n) {
+        let max_amp = chunk.iter().map(|&s| (s as i32).abs()).max().unwrap_or(0) as f32;
+        peaks.push((max_amp / 32768.0).clamp(0.02, 1.0));
+    }
+    Ok(peaks)
+}
+
+pub fn detect_speech_segments(input_path: &str) -> Result<Vec<SpeechSegment>, String> {
+    let samples = extract_pcm_8k_mono(input_path)?;
+    let win = 800; // 100ms à 8000 Hz
+    let mut active: Vec<bool> = Vec::new();
+    for chunk in samples.chunks(win) {
+        let rms = (chunk.iter().map(|&s| (s as f64) * (s as f64)).sum::<f64>() / (chunk.len() as f64)).sqrt();
+        active.push(rms > 420.0);
+    }
+    let mut segs: Vec<SpeechSegment> = Vec::new();
+    let mut in_speech = false;
+    let mut start_idx = 0usize;
+    let mut silence_gap = 0usize;
+    for (i, &is_v) in active.iter().enumerate() {
+        if is_v {
+            if !in_speech {
+                in_speech = true;
+                start_idx = i;
+            }
+            silence_gap = 0;
+        } else if in_speech {
+            silence_gap += 1;
+            if silence_gap >= 4 {
+                let end_idx = i.saturating_sub(2);
+                if end_idx > start_idx + 2 {
+                    segs.push(SpeechSegment {
+                        start_sec: (start_idx as f64) * 0.1,
+                        end_sec: (end_idx as f64) * 0.1,
+                    });
+                }
+                in_speech = false;
+            }
+        }
+    }
+    if in_speech && active.len() > start_idx + 2 {
+        segs.push(SpeechSegment {
+            start_sec: (start_idx as f64) * 0.1,
+            end_sec: (active.len() as f64) * 0.1,
+        });
+    }
+    Ok(segs)
+}

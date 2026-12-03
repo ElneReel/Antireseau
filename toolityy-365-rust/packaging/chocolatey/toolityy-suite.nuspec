@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>toolityy-suite</id>
+    <version>1.0.7</version>
+    <title>Toolityy Suite</title>
+    <authors>Toolityy</authors>
+    <projectUrl>https://toolityy.com/suite</projectUrl>
+    <iconUrl>https://toolityy.com/suite-icon.png</iconUrl>
+    <licenseUrl>https://opensource.org/licenses/MIT</licenseUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <tags>office pdf email photo-editor video-player music-player dlna offline free</tags>
+    <summary>All-in-one free offline Office Suite, PDF Editor, Mail, Photo Studio, Video &amp; Hi-Fi Music Player, and DLNA TV Server.</summary>
+    <description>Toolityy Suite (Beta) is a free, private, 100% offline desktop suite combining Documents (.docx), Spreadsheets (.xlsx), Slides (.pptx), Pro PDF Editor, real-time Email, Layer Photo Studio, Universal Video Player (embedded offline codecs), Hi-Fi 10-band EQ Music Player with crossfade, Cloud Drives, Home DLNA TV Server, and System Monitor in 31 languages.</description>
+  </metadata>
+  <files>
+    <file src="tools\**" target="tools" />
+  </files>
+</package>

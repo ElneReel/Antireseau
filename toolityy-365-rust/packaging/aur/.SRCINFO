@@ -1,0 +1,18 @@
+pkgbase = toolityy-suite-bin
+	pkgdesc = Free, privacy-first offline Office, PDF, Photo, Video, Music & Mail suite
+	pkgver = 1.0.10
+	pkgrel = 1
+	url = https://toolityy.com/suite
+	arch = x86_64
+	license = MIT
+	depends = webkit2gtk-4.1
+	depends = gtk3
+	depends = openssl
+	depends = ffmpeg
+	provides = toolityy-suite
+	conflicts = toolityy-suite
+	options = !strip
+	source_x86_64 = toolityy-suite_1.0.10_amd64.deb::https://toolityy.com/downloads/Toolityy-Suite-amd64.deb
+	sha256sums_x86_64 = fdc65d5344f7c201a33813555fd398319a0d722e722163b5377c61fdfeb9e6f3
+
+pkgname = toolityy-suite-bin

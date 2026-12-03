@@ -1,0 +1,41 @@
+name: toolityy-suite
+base: core22
+version: '1.0.10'
+summary: Free offline Office, PDF, Photo, Video, Music & Mail suite
+description: |
+  Toolityy Suite is an all-in-one, 100% free, privacy-first offline desktop suite
+  combining Word (.docx), Spreadsheets (.xlsx), Slides (.pptx), Pro PDF Editor,
+  real-time IMAP/SMTP Mail, Layer Photo Studio, Universal Video & Network Stream
+  Player, Hi-Fi 10-band EQ Music Player, Cloud Drive explorer and Home DLNA TV Server.
+grade: stable
+confinement: strict
+license: MIT
+website: https://toolityy.com/suite
+
+apps:
+  toolityy-suite:
+    command: usr/bin/toolityy-suite
+    desktop: usr/share/applications/Toolityy Suite.desktop
+    extensions: [gnome]
+    plugs:
+      - home
+      - network
+      - network-bind
+      - audio-playback
+      - desktop
+      - desktop-legacy
+      - wayland
+      - x11
+      - opengl
+      - removable-media
+
+parts:
+  toolityy-suite:
+    plugin: dump
+    source: https://toolityy.com/downloads/Toolityy-Suite-amd64.deb
+    source-type: deb
+    source-checksum: sha256/fdc65d5344f7c201a33813555fd398319a0d722e722163b5377c61fdfeb9e6f3
+    stage-packages:
+      - libwebkit2gtk-4.1-0
+      - libgtk-3-0
+      - ffmpeg

@@ -1,0 +1,79 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Toolityy Suite",
+  "version": "1.0.25",
+  "identifier": "com.toolityy.suite",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Toolityy Suite — Bureautique, Messagerie & Multimédia",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1024,
+        "minHeight": 680,
+        "resizable": true,
+        "fullscreen": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' ipc: http://ipc.localhost https://ipc.localhost asset: https://asset.localhost; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' asset: https://asset.localhost data: blob: http://127.0.0.1:*; media-src 'self' asset: https://asset.localhost data: blob: http: https:; font-src 'self' data: asset: https://asset.localhost http://127.0.0.1:*; frame-src 'self' blob: data:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost data: blob: http://127.0.0.1:* https://toolityy.com https://soutiencitoyen.fr https://soutiengratuit.pages.dev",
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["$DOCUMENT/**", "$DOWNLOAD/**", "$PICTURE/**", "$VIDEO/**", "$MUSIC/**", "$DESKTOP/**", "$APPDATA/**", "$LOCALDATA/**"]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    },
+    "linux": {
+      "deb": {
+        "depends": ["ffmpeg"]
+      }
+    },
+    "publisher": "Toolityy",
+    "copyright": "Copyright © 2026 Toolityy (Licence MIT)",
+    "shortDescription": "Suite bureautique complète, messagerie, lecteur PDF, photos et vidéo 100 % locale",
+    "longDescription": "Suite bureautique complète et gratuite : Messagerie, Calendrier, Contacts, Notes & Tâches, Documents (.docx), Tableur (.xlsx), Diaporama (.pptx), Éditeur PDF, Visionneuse Photo, Lecteur Vidéo & Musique et Outils PC.",
+    "fileAssociations": [
+      { "ext": ["pdf"], "name": "Document PDF", "description": "Document PDF — Toolityy Suite", "role": "Editor" },
+      { "ext": ["docx", "doc", "rtf", "txt", "md"], "name": "Document Texte", "description": "Document — Toolityy Suite", "role": "Editor" },
+      { "ext": ["xlsx", "xls", "csv"], "name": "Tableur", "description": "Tableur — Toolityy Suite", "role": "Editor" },
+      { "ext": ["pptx", "ppt"], "name": "Diaporama", "description": "Diaporama — Toolityy Suite", "role": "Editor" },
+      { "ext": ["eml"], "name": "Message E-mail", "description": "Message — Toolityy Suite", "role": "Viewer" },
+      { "ext": ["ics"], "name": "Calendrier", "description": "Calendrier — Toolityy Suite", "role": "Viewer" },
+      { "ext": ["vcf"], "name": "Fiche Contact", "description": "Contact — Toolityy Suite", "role": "Viewer" },
+      { "ext": ["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "ico", "avif"], "name": "Image", "description": "Image — Toolityy Suite", "role": "Editor" },
+      { "ext": ["mp4", "mkv", "webm", "avi", "mov", "m4v", "wmv", "ogv"], "name": "Vidéo", "description": "Vidéo — Toolityy Suite", "role": "Viewer" },
+      { "ext": ["mp3", "wav", "flac", "ogg", "m4a", "aac", "opus"], "name": "Audio", "description": "Musique — Toolityy Suite", "role": "Viewer" },
+      { "ext": ["t365enc"], "name": "Fichier Protégé", "description": "Fichier Protégé — Toolityy Suite", "role": "Editor" }
+    ],
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": {
+        "installMode": "perMachine",
+        "languages": ["French", "English", "Spanish", "German", "Italian", "Portuguese", "Arabic", "Japanese", "Swedish", "Norwegian", "Danish", "Finnish", "Russian", "Ukrainian", "Polish", "Czech", "Romanian", "Hungarian", "Turkish", "Dutch", "SimpChinese", "Korean"],
+        "displayLanguageSelector": true
+      },
+      "wix": {
+        "language": "fr-FR"
+      }
+    }
+  }
+}

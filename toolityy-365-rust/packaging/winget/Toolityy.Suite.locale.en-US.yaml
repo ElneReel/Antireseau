@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+
+PackageIdentifier: Toolityy.Suite
+PackageVersion: 1.0.7
+PackageLocale: en-US
+Publisher: Toolityy
+PublisherUrl: https://toolityy.com
+PublisherSupportUrl: https://toolityy.com/suite
+PackageName: Toolityy Suite
+PackageUrl: https://toolityy.com/suite
+License: MIT
+ShortDescription: Free 100% offline Office Suite, PDF Editor, Mail, Layer Photo Studio, Universal Video & Hi-Fi Music Player, and DLNA TV Server.
+Description: >-
+  Toolityy Suite (Beta) is an all-in-one free, private desktop suite with zero ads and zero subscriptions.
+  Includes Documents (.docx + 33 free fonts), Spreadsheets (.xlsx), Slides (.pptx), Pro PDF Editor,
+  real-time Email & Calendar, Photo & Design Studio with layers and 1-click magic cutout,
+  Universal Video Player with offline embedded codecs and multi-window support, Hi-Fi 10-band EQ Music Player
+  with crossfade, Cloud Drives explorer, Home DLNA TV Server, and System Monitor in 31 languages.
+Tags:
+  - office
+  - pdf
+  - email
+  - photo-editor
+  - video-player
+  - music-player
+  - dlna
+  - offline
+  - free
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

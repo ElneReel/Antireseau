@@ -1,0 +1,16 @@
+# Ignore unrelated workspace items at root; keep only Toolityy Suite on Git
+/*
+!/.gitignore
+!/.github/
+!/LICENSE
+!/README.md
+!/toolityy-365-rust/
+
+# Build & dependency outputs inside toolityy-365-rust
+/toolityy-365-rust/node_modules/
+/toolityy-365-rust/dist/
+/toolityy-365-rust/src-tauri/target/
+/toolityy-365-rust/src-tauri/libs/ffmpeg.exe
+*.log
+.DS_Store
+Thumbs.db

@@ -1,0 +1,18 @@
+# Maintainer: Toolityy <contact@toolityy.com>
+pkgname=toolityy-suite-bin
+pkgver=1.0.10
+pkgrel=1
+pkgdesc="Free, privacy-first offline Office, PDF, Photo, Video, Music & Mail suite"
+arch=('x86_64')
+url="https://toolityy.com/suite"
+license=('MIT')
+depends=('webkit2gtk-4.1' 'gtk3' 'openssl' 'ffmpeg')
+provides=('toolityy-suite')
+conflicts=('toolityy-suite')
+options=('!strip')
+source_x86_64=("toolityy-suite_${pkgver}_amd64.deb::https://toolityy.com/downloads/Toolityy-Suite-amd64.deb")
+sha256sums_x86_64=('fdc65d5344f7c201a33813555fd398319a0d722e722163b5377c61fdfeb9e6f3')
+
+package() {
+  bsdtar -xf "${srcdir}/data.tar."* -C "${pkgdir}/"
+}

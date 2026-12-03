@@ -1,0 +1,29 @@
+{
+  "version": "1.0.7",
+  "description": "Free 100% offline Office Suite, PDF Editor, Mail, Layer Photo Studio, Universal Video & Hi-Fi Music Player, and Home DLNA TV Server.",
+  "homepage": "https://toolityy.com/suite",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://toolityy.com/downloads/Toolityy-Suite-Setup.exe#/dl.7z",
+      "hash": "aa1682c5943dca77d0d161cd7481ae4f1f6978ee90068484d48c860d09c63351"
+    }
+  },
+  "shortcuts": [
+    [
+      "toolityy-suite.exe",
+      "Toolityy Suite"
+    ]
+  ],
+  "checkver": {
+    "url": "https://toolityy.com/updates/toolityy-suite.json",
+    "jsonpath": "$.version"
+  },
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://toolityy.com/downloads/Toolityy-Suite-Setup.exe#/dl.7z"
+      }
+    }
+  }
+}

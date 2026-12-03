@@ -1,0 +1,973 @@
+mod calc_engine;
+mod crypto_fs;
+mod dlna_server;
+mod font_manager;
+mod mail_engine;
+mod media_server;
+mod ooxml_engine;
+mod os_defaults;
+mod quick_drop;
+mod store;
+mod updater;
+
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+use std::sync::Mutex;
+
+struct StartupFileState(Mutex<Option<String>>);
+
+#[derive(Serialize)]
+struct SysInfoDto {
+    version: String,
+    platform: String,
+    arch: String,
+    #[serde(rename = "exePath")]
+    exe_path: String,
+    #[serde(rename = "appDataDir")]
+    appdata_dir: String,
+    #[serde(rename = "installDir")]
+    install_dir: String,
+    #[serde(rename = "documentsDir")]
+    documents_dir: String,
+}
+
+#[derive(Serialize)]
+struct FileReadDto {
+    path: String,
+    name: String,
+    size: u64,
+    base64: String,
+}
+
+#[tauri::command]
+fn sys_info() -> SysInfoDto {
+    let exe = std::env::current_exe().unwrap_or_default();
+    let install_dir = exe.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+    SysInfoDto {
+        version: env!("CARGO_PKG_VERSION").into(),
+        platform: std::env::consts::OS.into(),
+        arch: std::env::consts::ARCH.into(),
+        exe_path: exe.to_string_lossy().to_string(),
+        appdata_dir: store::get_appdata_root().to_string_lossy().to_string(),
+        install_dir,
+        documents_dir: dirs::document_dir().unwrap_or_default().to_string_lossy().to_string(),
+    }
+}
+
+#[tauri::command]
+fn sys_open_appdata() -> bool {
+    os_defaults::open_folder_native(&store::get_appdata_root().to_string_lossy())
+}
+
+#[tauri::command]
+fn sys_show_in_folder(file_path: String) -> bool {
+    os_defaults::show_in_file_manager(&file_path)
+}
+
+#[tauri::command]
+fn sys_trash_item(file_path: String) -> Result<bool, String> {
+    trash::delete(&file_path).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[tauri::command]
+fn sys_supported_extensions() -> Vec<os_defaults::SupportedExt> {
+    os_defaults::supported_extensions()
+}
+
+#[tauri::command]
+fn sys_register_defaults() -> os_defaults::RegisterDefaultsResult {
+    os_defaults::register_windows_default_apps()
+}
+
+#[tauri::command]
+fn sys_open_defaults_settings() -> bool {
+    os_defaults::open_default_apps_settings()
+}
+
+#[tauri::command]
+fn sys_monitor() -> crypto_fs::SystemMonitorDto {
+    crypto_fs::get_system_monitor()
+}
+
+#[tauri::command]
+fn sys_task_manager(include_gpu: bool) -> crypto_fs::TaskManagerSnapshot {
+    crypto_fs::get_task_manager_snapshot(include_gpu)
+}
+
+#[tauri::command]
+fn sys_kill_process(pid: u32) -> Result<bool, String> {
+    crypto_fs::kill_process_by_pid(pid)
+}
+
+#[tauri::command]
+fn fs_list_sibling_media(file_path: String) -> crypto_fs::SiblingMediaResult {
+    crypto_fs::list_sibling_media(&file_path)
+}
+
+#[tauri::command]
+fn fs_read_text(file_path: String) -> Result<String, String> {
+    crypto_fs::read_text_file_smart(&file_path)
+}
+
+#[tauri::command]
+fn media_search_subtitles(query: String, lang: String, video_path: Option<String>) -> Result<Vec<crypto_fs::SubtitleSearchHit>, String> {
+    crypto_fs::search_subtitles_online(&query, &lang, video_path)
+}
+
+#[tauri::command]
+async fn docs_fetch_soutien_models() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(crypto_fs::fetch_soutien_models_json)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn docs_get_cached_soutien_models() -> Option<String> {
+    crypto_fs::load_cached_soutien_models()
+}
+
+#[tauri::command]
+fn media_download_subtitle(download_url: String, video_path: Option<String>, lang: String) -> Result<crypto_fs::DownloadedSubResult, String> {
+    crypto_fs::download_subtitle_file(&download_url, video_path, &lang)
+}
+
+#[tauri::command]
+fn media_stream_url(file_path: String) -> String {
+    media_server::get_stream_url(&file_path)
+}
+
+#[tauri::command]
+fn media_live_url(file_path: String, start_sec: f64, mode: String) -> String {
+    media_server::get_live_stream_url(&file_path, start_sec, &mode)
+}
+
+#[tauri::command]
+async fn media_probe(file_path: String) -> Result<media_server::MediaProbeInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || media_server::probe_media_info(&file_path))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn media_ffmpeg_status() -> Option<String> {
+    media_server::find_ffmpeg()
+}
+
+#[tauri::command]
+async fn media_install_ffmpeg() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(media_server::install_ffmpeg_local)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn media_transcode_compatible(file_path: String, force_full_video: bool) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || media_server::transcode_for_playback(&file_path, force_full_video))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn mail_check_status(account_id: String, folder: String) -> Result<mail_engine::InboxStatusDto, String> {
+    tauri::async_runtime::spawn_blocking(move || mail_engine::check_inbox_status(&account_id, &folder))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn mail_oauth_browser_login(provider: String, client_id: String, client_secret: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || mail_engine::oauth_browser_login(&provider, &client_id, &client_secret))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn sys_copy_text(text: String) -> Result<bool, String> {
+    crypto_fs::copy_to_clipboard(&text)
+}
+
+#[tauri::command]
+fn sys_read_clipboard() -> String {
+    crypto_fs::read_from_clipboard()
+}
+
+#[tauri::command]
+fn sys_take_startup_file(state: tauri::State<'_, StartupFileState>) -> Option<FileReadDto> {
+    let path_opt = state.0.lock().ok()?.take();
+    let p_str = path_opt?;
+    fs_read_direct(p_str).ok()
+}
+
+// =========================================================================
+// HIGH-PERFORMANCE RUST CALC ENGINE & NATIVE .DOCX / .XLSX / .PPTX ENGINE
+// =========================================================================
+#[tauri::command]
+fn rust_calc_sheet(cells: HashMap<String, String>) -> calc_engine::CalcResponse {
+    calc_engine::evaluate_sheet_rust(calc_engine::CalcRequest { cells })
+}
+
+#[tauri::command]
+fn rust_read_docx(file_path: String) -> Result<ooxml_engine::DocxReadResult, String> {
+    let meta_sz = fs::metadata(&file_path).map(|m| m.len()).unwrap_or(0);
+    let name = Path::new(&file_path).file_name().and_then(|s| s.to_str()).unwrap_or("doc.docx");
+    store::add_recent_file(&file_path, name, meta_sz);
+    ooxml_engine::read_docx_native(&file_path)
+}
+
+#[tauri::command]
+fn rust_write_docx(file_path: String, blocks: Vec<ooxml_engine::DocxBlock>) -> Result<u64, String> {
+    let sz = ooxml_engine::write_docx_native(&file_path, blocks)?;
+    let name = Path::new(&file_path).file_name().and_then(|s| s.to_str()).unwrap_or("doc.docx");
+    store::add_recent_file(&file_path, name, sz);
+    Ok(sz)
+}
+
+#[tauri::command]
+fn rust_read_xlsx(file_path: String) -> Result<ooxml_engine::XlsxReadResult, String> {
+    let meta_sz = fs::metadata(&file_path).map(|m| m.len()).unwrap_or(0);
+    let name = Path::new(&file_path).file_name().and_then(|s| s.to_str()).unwrap_or("sheet.xlsx");
+    store::add_recent_file(&file_path, name, meta_sz);
+    ooxml_engine::read_xlsx_native(&file_path)
+}
+
+#[tauri::command]
+fn rust_write_xlsx(file_path: String, sheets: Vec<ooxml_engine::SheetData>) -> Result<u64, String> {
+    let sz = ooxml_engine::write_xlsx_native(&file_path, sheets)?;
+    let name = Path::new(&file_path).file_name().and_then(|s| s.to_str()).unwrap_or("sheet.xlsx");
+    store::add_recent_file(&file_path, name, sz);
+    Ok(sz)
+}
+
+#[tauri::command]
+fn rust_read_pptx(file_path: String) -> Result<ooxml_engine::PptxReadResult, String> {
+    let meta_sz = fs::metadata(&file_path).map(|m| m.len()).unwrap_or(0);
+    let name = Path::new(&file_path).file_name().and_then(|s| s.to_str()).unwrap_or("slides.pptx");
+    store::add_recent_file(&file_path, name, meta_sz);
+    ooxml_engine::read_pptx_native(&file_path)
+}
+
+#[tauri::command]
+fn rust_write_pptx(file_path: String, slides: Vec<ooxml_engine::PptxSlideData>) -> Result<u64, String> {
+    let sz = ooxml_engine::write_pptx_native(&file_path, slides)?;
+    let name = Path::new(&file_path).file_name().and_then(|s| s.to_str()).unwrap_or("slides.pptx");
+    store::add_recent_file(&file_path, name, sz);
+    Ok(sz)
+}
+
+// =========================================================================
+// FILESYSTEM, CRYPTO, RAYON DUPLICATES, RENAME, SIBLINGS, BACKUP
+// =========================================================================
+#[tauri::command]
+fn fs_read_direct(file_path: String) -> Result<FileReadDto, String> {
+    let meta = fs::metadata(&file_path).map_err(|e| e.to_string())?;
+    let name = Path::new(&file_path).file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
+    store::add_recent_file(&file_path, &name, meta.len());
+    let low = file_path.to_ascii_lowercase();
+    let is_stream = low.ends_with(".t365enc")
+        || low.ends_with(".mp4") || low.ends_with(".mkv") || low.ends_with(".webm")
+        || low.ends_with(".avi") || low.ends_with(".mov") || low.ends_with(".m4v")
+        || low.ends_with(".wmv") || low.ends_with(".ogv") || low.ends_with(".mp3")
+        || low.ends_with(".wav") || low.ends_with(".flac") || low.ends_with(".ogg")
+        || low.ends_with(".m4a") || low.ends_with(".aac") || low.ends_with(".opus")
+        || meta.len() > 80 * 1024 * 1024;
+    let base64 = if is_stream {
+        String::new()
+    } else {
+        B64.encode(fs::read(&file_path).map_err(|e| e.to_string())?)
+    };
+    Ok(FileReadDto { path: file_path, name, size: meta.len(), base64 })
+}
+
+#[tauri::command]
+fn fs_write_base64(file_path: String, base64_data: String) -> Result<u64, String> {
+    let bytes = B64.decode(base64_data).map_err(|e| e.to_string())?;
+    fs::write(&file_path, &bytes).map_err(|e| e.to_string())?;
+    let name = Path::new(&file_path).file_name().and_then(|s| s.to_str()).unwrap_or("fichier");
+    store::add_recent_file(&file_path, name, bytes.len() as u64);
+    Ok(bytes.len() as u64)
+}
+
+#[tauri::command]
+fn fs_get_recents() -> Vec<store::RecentFile> {
+    store::get_recents()
+}
+
+#[tauri::command]
+fn fs_list_siblings(file_path: String) -> crypto_fs::SiblingImagesResult {
+    crypto_fs::list_sibling_images(&file_path)
+}
+
+#[tauri::command]
+fn fs_encrypt_file(input_path: String, output_path: String, password: String) -> Result<u64, String> {
+    crypto_fs::encrypt_disk_file(&input_path, &output_path, &password)
+}
+
+#[tauri::command]
+fn fs_decrypt_file(input_path: String, output_path: String, password: String) -> Result<u64, String> {
+    crypto_fs::decrypt_disk_file(&input_path, &output_path, &password)
+}
+
+#[tauri::command]
+fn fs_hash_file(file_path: String) -> Result<crypto_fs::HashResult, String> {
+    crypto_fs::hash_disk_file(&file_path)
+}
+
+#[tauri::command]
+fn fs_scan_duplicates(folder_path: String, recursive: bool) -> crypto_fs::DupScanResult {
+    crypto_fs::scan_duplicates_rayon(&folder_path, recursive)
+}
+
+#[tauri::command]
+fn fs_list_rename(folder_path: String, ext_filter: String) -> Result<Vec<crypto_fs::FolderFileEntry>, String> {
+    crypto_fs::list_folder_for_rename(&folder_path, &ext_filter)
+}
+
+#[tauri::command]
+fn fs_execute_rename(operations: Vec<crypto_fs::RenameOp>) -> Vec<crypto_fs::RenameResult> {
+    crypto_fs::execute_batch_rename(operations)
+}
+
+#[tauri::command]
+fn fs_export_backup(file_path: String) -> Result<bool, String> {
+    let bundle = serde_json::json!({
+        "app": "Toolityy Suite",
+        "version": env!("CARGO_PKG_VERSION"),
+        "exportedAt": chrono::Utc::now().to_rfc3339(),
+        "calendar": store::read_json_value("calendar", serde_json::json!([])),
+        "contacts": store::read_json_value("contacts", serde_json::json!([])),
+        "notes": store::read_json_value("notes", serde_json::json!([])),
+        "tasks": store::read_json_value("tasks", serde_json::json!([])),
+        "settings": store::read_json_value("settings", serde_json::json!({})),
+        "mail_prefs": store::read_json_value("mail_prefs", serde_json::json!({})),
+        "clipboard": store::read_json_value("clipboard", serde_json::json!([]))
+    });
+    let txt = serde_json::to_string_pretty(&bundle).map_err(|e| e.to_string())?;
+    fs::write(file_path, txt).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[tauri::command]
+fn fs_import_backup(file_path: String) -> Result<bool, String> {
+    let txt = fs::read_to_string(file_path).map_err(|e| e.to_string())?;
+    let val: serde_json::Value = serde_json::from_str(&txt).map_err(|e| e.to_string())?;
+    let app_tag = val.get("app").and_then(|v| v.as_str()).unwrap_or("");
+    if app_tag != "Toolityy Suite" && app_tag != "Toolityy 365" {
+        return Err("Fichier de sauvegarde Toolityy non reconnu.".into());
+    }
+    for k in ["calendar", "contacts", "notes", "tasks", "settings", "mail_prefs", "clipboard"] {
+        if let Some(v) = val.get(k) {
+            let _ = store::write_json_value(k, v);
+        }
+    }
+    Ok(true)
+}
+
+// =========================================================================
+// STORE & VAULT
+// =========================================================================
+#[tauri::command]
+fn store_get(key: String, fallback: serde_json::Value) -> serde_json::Value {
+    store::read_json_value(&key, fallback)
+}
+
+#[tauri::command]
+fn store_set(key: String, value: serde_json::Value) -> Result<bool, String> {
+    store::write_json_value(&key, &value)?;
+    Ok(true)
+}
+
+#[tauri::command]
+fn vault_list() -> Vec<store::VaultEntryDto> {
+    store::list_vault_entries()
+}
+
+#[tauri::command]
+fn vault_save(entry: store::VaultEntryDto) -> Result<Vec<store::VaultEntryDto>, String> {
+    store::save_vault_entry(entry)
+}
+
+#[tauri::command]
+fn vault_delete(id: String) -> Result<Vec<store::VaultEntryDto>, String> {
+    store::delete_vault_entry(&id)
+}
+
+#[tauri::command]
+async fn vault_authenticate(reason: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || store::vault_authenticate_os(&reason))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn vault_has_pin() -> bool {
+    store::vault_has_pin()
+}
+
+#[tauri::command]
+fn vault_set_pin(pin: String) -> Result<bool, String> {
+    store::vault_set_pin(&pin)
+}
+
+#[tauri::command]
+fn vault_verify_pin(pin: String) -> Result<bool, String> {
+    store::vault_verify_pin(&pin)
+}
+
+// =========================================================================
+// MAIL IMAP / SMTP / EML
+// =========================================================================
+#[tauri::command]
+fn mail_providers() -> HashMap<String, mail_engine::ProviderPreset> {
+    mail_engine::get_providers()
+}
+
+#[tauri::command]
+fn mail_get_accounts() -> Vec<mail_engine::MailAccountStored> {
+    mail_engine::get_accounts_public()
+}
+
+#[tauri::command]
+fn mail_save_account(acc: mail_engine::MailAccountInput) -> Result<mail_engine::MailAccountStored, String> {
+    mail_engine::save_account(acc)
+}
+
+#[tauri::command]
+fn mail_delete_account(id: String) -> Result<bool, String> {
+    mail_engine::delete_account(&id)
+}
+
+#[tauri::command]
+fn mail_test_account(acc: mail_engine::MailAccountInput) -> Result<bool, String> {
+    mail_engine::test_connection(acc)
+}
+
+#[tauri::command]
+fn mail_list_folders(account_id: String) -> Result<Vec<mail_engine::MailFolder>, String> {
+    mail_engine::list_folders(&account_id)
+}
+
+#[tauri::command]
+fn mail_fetch_messages(account_id: String, folder: String, limit: usize) -> Result<Vec<mail_engine::MailMessageDto>, String> {
+    mail_engine::fetch_folder_messages(&account_id, &folder, limit)
+}
+
+#[tauri::command]
+fn mail_fetch_body(account_id: String, folder: String, uid: u32) -> Result<mail_engine::MailMessageDto, String> {
+    mail_engine::fetch_message_body(&account_id, &folder, uid)
+}
+
+#[tauri::command]
+fn mail_send(account_id: String, payload: mail_engine::SendMailPayload) -> Result<String, String> {
+    mail_engine::send_mail(&account_id, payload)
+}
+
+#[tauri::command]
+fn mail_delete(account_id: String, folder: String, uid: u32) -> Result<bool, String> {
+    mail_engine::delete_message(&account_id, &folder, uid)
+}
+
+#[tauri::command]
+fn mail_toggle_flag(account_id: String, folder: String, uid: u32, flagged: bool) -> Result<bool, String> {
+    mail_engine::toggle_flag(&account_id, &folder, uid, flagged)
+}
+
+#[tauri::command]
+async fn mail_set_seen(account_id: String, folder: String, uid: u32, seen: bool) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || mail_engine::set_seen(&account_id, &folder, uid, seen))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn mail_move_message(account_id: String, from_folder: String, to_folder: String, uid: u32) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || mail_engine::move_message(&account_id, &from_folder, &to_folder, uid))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn mail_create_folder(account_id: String, folder_name: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || mail_engine::create_folder(&account_id, &folder_name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn mail_open_eml(file_path: String) -> Result<mail_engine::MailMessageDto, String> {
+    mail_engine::parse_eml_file(&file_path)
+}
+
+// =========================================================================
+// FREE FONTS CATALOG & AUTO-DOWNLOADER + SERVER UPDATE CHECKER
+// =========================================================================
+#[tauri::command]
+fn fonts_list_catalog() -> Vec<font_manager::FreeFontInfo> {
+    font_manager::list_font_catalog()
+}
+
+#[tauri::command]
+fn fonts_load_cached() -> Vec<font_manager::LoadedFontFace> {
+    font_manager::list_all_cached_faces()
+}
+
+#[tauri::command]
+fn fonts_ensure(font_name: String) -> font_manager::EnsureFontResult {
+    font_manager::ensure_font_available(&font_name)
+}
+
+#[derive(Serialize)]
+struct CloudDriveDto {
+    id: String,
+    name: String,
+    provider: String,
+    icon: String,
+    path: String,
+    #[serde(rename = "webUrl")]
+    web_url: String,
+    connected: bool,
+}
+
+#[derive(Serialize)]
+struct CloudEntryDto {
+    name: String,
+    path: String,
+    #[serde(rename = "isDir")]
+    is_dir: bool,
+    size: u64,
+    ext: String,
+    modified: String,
+}
+
+#[tauri::command]
+fn cloud_list_drives() -> Vec<CloudDriveDto> {
+    let home = dirs::home_dir().unwrap_or_default();
+    let mut out: Vec<CloudDriveDto> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+
+    let mut push_drive = |id: &str, name: &str, provider: &str, icon: &str, path_opt: Option<std::path::PathBuf>, web_url: &str| {
+        if let Some(p) = path_opt {
+            if p.is_dir() {
+                let ps = p.to_string_lossy().to_string();
+                let low = ps.to_ascii_lowercase();
+                if !seen.contains(&low) {
+                    seen.push(low);
+                    out.push(CloudDriveDto {
+                        id: id.into(), name: name.into(), provider: provider.into(),
+                        icon: icon.into(), path: ps, web_url: web_url.into(), connected: true,
+                    });
+                    return;
+                }
+            }
+        }
+        out.push(CloudDriveDto {
+            id: id.into(), name: name.into(), provider: provider.into(),
+            icon: icon.into(), path: String::new(), web_url: web_url.into(), connected: false,
+        });
+    };
+
+    // 1. OneDrive (env var or %USERPROFILE%\OneDrive)
+    let od_env = std::env::var("OneDrive").ok().map(std::path::PathBuf::from);
+    let od_path = od_env.filter(|p| p.is_dir()).or_else(|| {
+        let p = home.join("OneDrive");
+        if p.is_dir() { Some(p) } else { None }
+    });
+    push_drive("onedrive", "OneDrive", "onedrive", "☁️", od_path, "https://onedrive.live.com");
+
+    // 2. Google Drive (Drive for Desktop G:\My Drive, G:\Mon Drive, or %USERPROFILE%\Google Drive)
+    let mut gd_path: Option<std::path::PathBuf> = None;
+    for candidate in [
+        home.join("Google Drive"),
+        home.join("Mon Drive"),
+        std::path::PathBuf::from("G:\\Mon Drive"),
+        std::path::PathBuf::from("G:\\My Drive"),
+        std::path::PathBuf::from("G:\\"),
+    ] {
+        if candidate.is_dir() { gd_path = Some(candidate); break; }
+    }
+    push_drive("gdrive", "Google Drive", "gdrive", "📁", gd_path, "https://drive.google.com");
+
+    // 3. Dropbox
+    let db_path = {
+        let p = home.join("Dropbox");
+        if p.is_dir() { Some(p) } else { None }
+    };
+    push_drive("dropbox", "Dropbox", "dropbox", "📦", db_path, "https://www.dropbox.com");
+
+    // 4. iCloud Drive
+    let ic_path = [home.join("iCloudDrive"), home.join("iCloud Drive")].into_iter().find(|p| p.is_dir());
+    push_drive("icloud", "iCloud Drive", "icloud", "🍏", ic_path, "https://www.icloud.com/iclouddrive");
+
+    // 5. Nextcloud / Proton Drive / pCloud / MEGA (only add if detected locally)
+    for (id, name, icon, folder, url) in [
+        ("nextcloud", "Nextcloud", "🔵", "Nextcloud", "https://nextcloud.com"),
+        ("protondrive", "Proton Drive", "🛡️", "Proton Drive", "https://drive.proton.me"),
+        ("mega", "MEGA", "🔴", "MEGA", "https://mega.nz"),
+    ] {
+        let p = home.join(folder);
+        if p.is_dir() {
+            push_drive(id, name, id, icon, Some(p), url);
+        }
+    }
+    if Path::new("P:\\").is_dir() {
+        push_drive("pcloud", "pCloud Drive", "pcloud", "🩵", Some(std::path::PathBuf::from("P:\\")), "https://my.pcloud.com");
+    }
+
+    out
+}
+
+#[tauri::command]
+fn cloud_list_dir(dir_path: String) -> Result<Vec<CloudEntryDto>, String> {
+    let entries = fs::read_dir(&dir_path).map_err(|e| format!("Impossible de lire le dossier : {}", e))?;
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || name.eq_ignore_ascii_case("desktop.ini") || name.eq_ignore_ascii_case("thumbs.db") {
+            continue;
+        }
+        let meta = entry.metadata().ok();
+        let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+        let size = if is_dir { 0 } else { meta.as_ref().map(|m| m.len()).unwrap_or(0) };
+        let ext = if is_dir {
+            String::new()
+        } else {
+            path.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase()
+        };
+        let modified = meta
+            .and_then(|m| m.modified().ok())
+            .map(|st| {
+                let dt: chrono::DateTime<chrono::Local> = st.into();
+                dt.format("%d/%m/%Y %H:%M").to_string()
+            })
+            .unwrap_or_default();
+        out.push(CloudEntryDto {
+            name,
+            path: path.to_string_lossy().to_string(),
+            is_dir,
+            size,
+            ext,
+            modified,
+        });
+    }
+    out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    Ok(out)
+}
+
+#[tauri::command]
+async fn cloud_open_embedded(app: tauri::AppHandle, id: String, title: String, url: String) -> Result<bool, String> {
+    use tauri::Manager;
+    let label = format!("cloud_{}", id.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>());
+    if let Some(existing) = app.get_webview_window(&label) {
+        let _ = existing.unminimize();
+        let _ = existing.set_focus();
+        return Ok(true);
+    }
+    let parsed = url.parse().map_err(|e| format!("URL invalide : {}", e))?;
+    tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::External(parsed))
+        .title(format!("{} — Toolityy Suite", title))
+        .inner_size(1220.0, 820.0)
+        .center()
+        .build()
+        .map_err(|e| format!("Impossible d’ouvrir {} : {}", title, e))?;
+    Ok(true)
+}
+
+#[tauri::command]
+async fn win_open_app_window(
+    app: tauri::AppHandle,
+    app_id: String,
+    title: String,
+    media_path: Option<String>,
+    start_sec: Option<f64>,
+    compact: Option<bool>,
+) -> Result<bool, String> {
+    let ts = chrono::Utc::now().timestamp_millis();
+    let label = format!("win_{}_{}", app_id.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>(), ts);
+    let payload = serde_json::json!({
+        "app": app_id,
+        "media": media_path.unwrap_or_default(),
+        "t": start_sec.unwrap_or(0.0)
+    });
+    let init_js = format!("window.__T365_LAUNCH__ = {};", payload);
+    let is_compact = compact.unwrap_or(false);
+    let (w, h) = if is_compact { (920.0, 580.0) } else { (1280.0, 820.0) };
+    tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App("index.html".into()))
+        .title(format!("{} — Toolityy Suite", title))
+        .inner_size(w, h)
+        .min_inner_size(480.0, 320.0)
+        .resizable(true)
+        .initialization_script(&init_js)
+        .build()
+        .map_err(|e| format!("Impossible d’ouvrir une nouvelle fenêtre : {}", e))?;
+    Ok(true)
+}
+
+#[tauri::command]
+fn win_toggle_always_on_top(window: tauri::WebviewWindow, on_top: bool) -> Result<bool, String> {
+    window.set_always_on_top(on_top).map_err(|e| e.to_string())?;
+    Ok(on_top)
+}
+
+#[tauri::command]
+fn lan_media_status() -> dlna_server::LanServerStatus {
+    dlna_server::get_status()
+}
+
+#[tauri::command]
+async fn lan_media_start(folders: Vec<String>, port: u16, name: String) -> Result<dlna_server::LanServerStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || dlna_server::start_server(folders, port, name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn lan_media_stop() -> dlna_server::LanServerStatus {
+    dlna_server::stop_server()
+}
+
+#[tauri::command]
+async fn fs_analyze_space(folder_path: String) -> Result<crypto_fs::DiskSpaceReport, String> {
+    tauri::async_runtime::spawn_blocking(move || crypto_fs::analyze_disk_space(&folder_path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn fs_shred_file(file_path: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || crypto_fs::shred_file_secure(&file_path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn drop_status() -> quick_drop::QuickDropStatus {
+    quick_drop::get_status()
+}
+
+#[tauri::command]
+async fn drop_start(port: u16) -> Result<quick_drop::QuickDropStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || quick_drop::start_server(port))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn drop_stop() -> quick_drop::QuickDropStatus {
+    quick_drop::stop_server()
+}
+
+#[tauri::command]
+fn drop_set_files(paths: Vec<String>) -> quick_drop::QuickDropStatus {
+    quick_drop::set_shared_files(paths)
+}
+
+#[tauri::command]
+fn drop_set_note(note: String) -> quick_drop::QuickDropStatus {
+    quick_drop::set_shared_note(note)
+}
+
+#[tauri::command]
+fn drop_open_inbox() -> bool {
+    quick_drop::open_inbox_folder()
+}
+
+#[tauri::command]
+fn video_export_status() -> media_server::VideoExportStatus {
+    media_server::get_video_export_status()
+}
+
+#[tauri::command]
+fn video_export_cancel() -> bool {
+    media_server::cancel_video_export()
+}
+
+#[tauri::command]
+fn video_save_temp_blob(bytes: Vec<u8>, ext: String) -> Result<String, String> {
+    media_server::save_temp_video_blob(bytes, &ext)
+}
+
+#[tauri::command]
+async fn video_export_ffmpeg(
+    input_path: String,
+    output_path: String,
+    format: String,
+    width: u32,
+    height: u32,
+    fps: u32,
+    crf: u32,
+    duration_sec: f64,
+    cleanup_input: bool,
+) -> Result<media_server::VideoExportStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        media_server::run_video_export_ffmpeg(input_path, output_path, format, width, height, fps, crf, duration_sec, cleanup_input)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn video_generate_proxy(input_path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || media_server::generate_video_proxy(&input_path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn video_extract_peaks(input_path: String, bins: usize) -> Result<Vec<f32>, String> {
+    tauri::async_runtime::spawn_blocking(move || media_server::extract_audio_waveform_peaks(&input_path, bins))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn video_detect_speech(input_path: String) -> Result<Vec<media_server::SpeechSegment>, String> {
+    tauri::async_runtime::spawn_blocking(move || media_server::detect_speech_segments(&input_path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn updater_check() -> updater::UpdateCheckResult {
+    updater::check_for_updates()
+}
+
+#[tauri::command]
+fn updater_download_and_run(download_url: String) -> Result<String, String> {
+    updater::download_and_launch_update(&download_url)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let _ = store::get_appdata_root();
+
+    // Auto-register Windows Default Apps capabilities silently once + keep pinned taskbar/desktop icons valid
+    std::thread::spawn(|| {
+        os_defaults::ensure_windows_shortcut_icons();
+    });
+    let mut settings = store::read_json_value("settings", serde_json::json!({}));
+    if !settings.get("hkcuRegistered").and_then(|v| v.as_bool()).unwrap_or(false) {
+        let reg = os_defaults::register_windows_default_apps();
+        if reg.ok {
+            if let Some(obj) = settings.as_object_mut() {
+                obj.insert("hkcuRegistered".into(), serde_json::json!(true));
+                let _ = store::write_json_value("settings", &settings);
+            }
+        }
+    }
+
+    // Detect if user double-clicked a file in Windows Explorer / Finder
+    let startup_file = std::env::args()
+        .skip(1)
+        .find(|a| !a.starts_with('-') && Path::new(a).is_file());
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(StartupFileState(Mutex::new(startup_file)))
+        .invoke_handler(tauri::generate_handler![
+            sys_info,
+            sys_open_appdata,
+            sys_show_in_folder,
+            sys_trash_item,
+            sys_supported_extensions,
+            sys_register_defaults,
+            sys_open_defaults_settings,
+            sys_monitor,
+            sys_task_manager,
+            sys_kill_process,
+            fs_list_sibling_media,
+            fs_read_text,
+            media_search_subtitles,
+            media_download_subtitle,
+            media_stream_url,
+            media_live_url,
+            media_probe,
+            media_ffmpeg_status,
+            media_install_ffmpeg,
+            media_transcode_compatible,
+            mail_check_status,
+            mail_oauth_browser_login,
+            sys_copy_text,
+            sys_read_clipboard,
+            sys_take_startup_file,
+            rust_calc_sheet,
+            rust_read_docx,
+            rust_write_docx,
+            rust_read_xlsx,
+            rust_write_xlsx,
+            rust_read_pptx,
+            rust_write_pptx,
+            docs_fetch_soutien_models,
+            docs_get_cached_soutien_models,
+            fs_read_direct,
+            fs_write_base64,
+            fs_get_recents,
+            fs_list_siblings,
+            fs_encrypt_file,
+            fs_decrypt_file,
+            fs_hash_file,
+            fs_scan_duplicates,
+            fs_list_rename,
+            fs_execute_rename,
+            fs_export_backup,
+            fs_import_backup,
+            store_get,
+            store_set,
+            vault_list,
+            vault_save,
+            vault_delete,
+            vault_authenticate,
+            vault_has_pin,
+            vault_set_pin,
+            vault_verify_pin,
+            mail_providers,
+            mail_get_accounts,
+            mail_save_account,
+            mail_delete_account,
+            mail_test_account,
+            mail_list_folders,
+            mail_fetch_messages,
+            mail_fetch_body,
+            mail_send,
+            mail_delete,
+            mail_move_message,
+            mail_create_folder,
+            mail_toggle_flag,
+            mail_set_seen,
+            mail_open_eml,
+            fonts_list_catalog,
+            fonts_load_cached,
+            fonts_ensure,
+            cloud_list_drives,
+            cloud_list_dir,
+            cloud_open_embedded,
+            win_open_app_window,
+            win_toggle_always_on_top,
+            lan_media_status,
+            lan_media_start,
+            lan_media_stop,
+            fs_analyze_space,
+            fs_shred_file,
+            drop_status,
+            drop_start,
+            drop_stop,
+            drop_set_files,
+            drop_set_note,
+            drop_open_inbox,
+            updater_check,
+            updater_download_and_run,
+            video_export_status,
+            video_export_cancel,
+            video_save_temp_blob,
+            video_export_ffmpeg,
+            video_generate_proxy,
+            video_extract_peaks,
+            video_detect_speech
+        ])
+        .run(tauri::generate_context!())
+        .expect("Erreur démarrage Toolityy 365 Tauri");
+}

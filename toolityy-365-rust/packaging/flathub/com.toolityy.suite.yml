@@ -1,0 +1,30 @@
+id: com.toolityy.suite
+runtime: org.gnome.Platform
+runtime-version: '47'
+sdk: org.gnome.Sdk
+command: toolityy-suite
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --filesystem=home
+  - --talk-name=org.freedesktop.Notifications
+modules:
+  - name: toolityy-suite
+    buildsystem: simple
+    build-commands:
+      - ar x toolityy-suite.deb
+      - tar -xf data.tar.* -C /app --strip-components=2 ./usr
+      - install -Dm644 com.toolityy.suite.metainfo.xml /app/share/metainfo/com.toolityy.suite.metainfo.xml
+    sources:
+      - type: file
+        url: https://toolityy.com/downloads/Toolityy-Suite-amd64.deb
+        dest-filename: toolityy-suite.deb
+        sha256: fdc65d5344f7c201a33813555fd398319a0d722e722163b5377c61fdfeb9e6f3
+        only-arches:
+          - x86_64
+      - type: file
+        path: com.toolityy.suite.metainfo.xml

@@ -1,0 +1,125 @@
+name: Build Toolityy Suite (Windows, macOS, Linux)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'suite-v*'
+
+permissions:
+  contents: write
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
+jobs:
+  build-suite:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            args: ''
+            os_name: windows
+          - platform: macos-latest
+            args: '--target universal-apple-darwin'
+            os_name: macos
+          - platform: ubuntu-22.04
+            args: ''
+            os_name: linux
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.os_name == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Install Linux Tauri dependencies
+        if: matrix.os_name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev pkg-config
+
+      - name: Stage offline ffmpeg.exe & NSIS plugins for Windows
+        if: matrix.os_name == 'windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          New-Item -ItemType Directory -Path "toolityy-365-rust/src-tauri/libs" -Force | Out-Null
+          if (-not (Test-Path "toolityy-365-rust/src-tauri/libs/ffmpeg.exe")) {
+            $zip = Join-Path $env:TEMP "ffmpeg-win.zip"
+            Invoke-WebRequest -Uri "https://github.com/ffbinaries/ffbinaries-prebuilt/releases/download/v6.1/ffmpeg-6.1-win-64.zip" -OutFile $zip -UseBasicParsing
+            Expand-Archive -Path $zip -DestinationPath "toolityy-365-rust/src-tauri/libs" -Force
+          }
+          $nsisDir = Join-Path $env:LOCALAPPDATA "tauri\NSIS-3.13"
+          if (-not (Test-Path (Join-Path $nsisDir "makensis.exe"))) {
+            $n3zip = Join-Path $env:TEMP "nsis-3.13.zip"
+            $expectedSha1 = "DB14F8AF2EA346B786C6AE19343F61AAF5E09B8E"
+            $headers = @{ "User-Agent" = "Toolityy-CI" }
+            if ($env:GH_TOKEN) { $headers["Authorization"] = "Bearer $env:GH_TOKEN" }
+            for ($attempt = 1; $attempt -le 5; $attempt++) {
+              try {
+                Invoke-WebRequest -Uri "https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip" -Headers $headers -OutFile $n3zip -UseBasicParsing
+                if ((Get-FileHash $n3zip -Algorithm SHA1).Hash -eq $expectedSha1) { break }
+              } catch {}
+              Start-Sleep -Seconds (3 * $attempt)
+            }
+            if ((Get-FileHash $n3zip -Algorithm SHA1).Hash -ne $expectedSha1) {
+              throw "Failed to download valid nsis-3.13.zip after 5 attempts"
+            }
+            Expand-Archive -Path $n3zip -DestinationPath (Join-Path $env:LOCALAPPDATA "tauri") -Force
+          }
+          $nsisPluginDir = Join-Path $env:LOCALAPPDATA "tauri\NSIS-plugins\nsis_tauri_utils-0.6.1"
+          if (-not (Test-Path (Join-Path $nsisPluginDir "Plugins\x86-unicode\nsis_tauri_utils.dll"))) {
+            New-Item -ItemType Directory -Path $nsisPluginDir -Force | Out-Null
+            $nzip = Join-Path $env:TEMP "nsis_tauri_utils.zip"
+            $expectedHash = "83AEDE92017AC290A7F2BD606B01950CAB2C0E88093D5F2DC9D2AE83BD94DB96"
+            $headers = @{ "User-Agent" = "Toolityy-CI" }
+            if ($env:GH_TOKEN) { $headers["Authorization"] = "Bearer $env:GH_TOKEN" }
+            for ($attempt = 1; $attempt -le 5; $attempt++) {
+              try {
+                Invoke-WebRequest -Uri "https://github.com/tauri-apps/nsis-tauri-utils/releases/download/nsis_tauri_utils-v0.6.1/nsis_tauri_utils.zip" -Headers $headers -OutFile $nzip -UseBasicParsing
+                if ((Get-FileHash $nzip -Algorithm SHA256).Hash -eq $expectedHash) { break }
+              } catch {}
+              Start-Sleep -Seconds (3 * $attempt)
+            }
+            if ((Get-FileHash $nzip -Algorithm SHA256).Hash -ne $expectedHash) {
+              throw "Failed to download valid nsis_tauri_utils.zip after 5 attempts"
+            }
+            Expand-Archive -Path $nzip -DestinationPath $nsisPluginDir -Force
+          }
+
+      - name: Install frontend dependencies
+        working-directory: toolityy-365-rust
+        run: npm ci
+
+      - name: Build Toolityy Suite (${{ matrix.os_name }})
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NO_STRIP: 'true'
+        with:
+          projectPath: toolityy-365-rust
+          tagName: suite-v__VERSION__
+          releaseName: 'Toolityy Suite v__VERSION__ (Bêta — Windows, macOS & Linux)'
+          releaseBody: |
+            ## 🧪 Toolityy Suite — Version Bêta (Windows, macOS & Linux)
+            Suite bureautique, messagerie en direct, studio photo/pochettes avec calques, lecteur vidéo universel tous formats, lecteur musique Hi-Fi puriste et explorateur Mes Clouds — 100 % gratuit, sans pub et privé sur votre ordinateur.
+
+            - **Windows** : `.exe` (avec sélecteur de langue) ou `.msi`
+            - **macOS (Apple Silicon & Intel)** : `.dmg` Universal
+            - **Linux** : `.AppImage` ou `.deb`
+          releaseDraft: false
+          prerelease: true
+          args: ${{ matrix.args }}

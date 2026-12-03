@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.locale.1.6.0.schema.json
+
+PackageIdentifier: Toolityy.Suite
+PackageVersion: 1.0.7
+PackageLocale: fr-FR
+Publisher: Toolityy
+PublisherUrl: https://toolityy.com
+PublisherSupportUrl: https://toolityy.com/suite
+PackageName: Toolityy Suite
+PackageUrl: https://toolityy.com/suite
+License: MIT
+ShortDescription: Suite bureautique, Éditeur PDF, Messagerie, Studio Photo à calques, Lecteur Vidéo, Musique Hi-Fi et Serveur TV 100 % gratuits.
+Description: >-
+  Toolityy Suite (Version Bêta) réunit bureautique complète (.docx, .xlsx, .pptx), Éditeur PDF Pro,
+  Messagerie en direct, Studio Photo/Pochettes/Affiches avec calques et détourage magique,
+  Lecteur Vidéo universel tous formats hors-ligne, Lecteur Musique Hi-Fi 10 bandes + crossfade,
+  Mes Clouds, Serveur TV DLNA/UPnP et Moniteur PC dans un seul logiciel libre, sans pub et en 31 langues.
+ManifestType: locale
+ManifestVersion: 1.6.0

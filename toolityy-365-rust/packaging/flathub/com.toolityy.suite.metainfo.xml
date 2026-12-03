@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.toolityy.suite</id>
+  <name>Toolityy Suite</name>
+  <summary>Free, privacy-first offline Office, PDF, Photo, Media &amp; Mail suite</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="com.toolityy">
+    <name>Toolityy</name>
+  </developer>
+  <url type="homepage">https://toolityy.com/suite</url>
+  <url type="help">https://toolityy.com/suite</url>
+  <description>
+    <p>
+      Toolityy Suite is an all-in-one, 100% free, privacy-first offline desktop suite with zero ads and zero subscriptions.
+    </p>
+    <ul>
+      <li>Office Suite: Word documents (.docx), Spreadsheets (.xlsx with formulas), Presentations (.pptx), and Pro PDF Editor</li>
+      <li>Real-time IMAP/SMTP Mail, Calendar (.ics), Contacts (.vcf), Notes &amp; Tasks</li>
+      <li>Layer-based Photo &amp; Poster Studio with 1-click magic cutout, text effects and templates</li>
+      <li>Universal Video Player (local files &amp; network streams) and Hi-Fi 10-band EQ Music Player</li>
+      <li>Cloud Drive explorer and Home DLNA/UPnP TV Media Server</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">com.toolityy.suite.desktop</launchable>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://toolityy.com/og-image.png</image>
+      <caption>Toolityy Suite overview</caption>
+    </screenshot>
+  </screenshots>
+  <categories>
+    <category>Office</category>
+    <category>AudioVideo</category>
+    <category>Graphics</category>
+  </categories>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="1.0.10" date="2026-11-29">
+      <description>
+        <p>Clean VLC-style local &amp; network stream video player, stricter CSP, async multi-window support, and SHA-256 verified updates.</p>
+      </description>
+    </release>
+  </releases>
+</component>
