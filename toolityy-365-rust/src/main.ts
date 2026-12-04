@@ -796,16 +796,41 @@ async function renderHomeView() {
       </div>
     `;
   } else {
+    const APP_COLORS: Record<string, [string, string, string]> = {
+      mail: ['#557496', 'rgba(85,116,150,0.14)', '#85a4c7'],
+      calendar: ['#b86554', 'rgba(184,101,84,0.14)', '#d98776'],
+      contacts: ['#4c7f85', 'rgba(76,127,133,0.14)', '#76aab0'],
+      notes: ['#b58547', 'rgba(181,133,71,0.14)', '#d4a66a'],
+      docs: ['#5b6f8e', 'rgba(91,111,142,0.14)', '#899ebe'],
+      sheets: ['#5e826b', 'rgba(94,130,107,0.14)', '#84ab92'],
+      slides: ['#bf754e', 'rgba(191,117,78,0.14)', '#de9771'],
+      pdf: ['#ad5b52', 'rgba(173,91,82,0.14)', '#d17f76'],
+      photos: ['#876b8c', 'rgba(135,107,140,0.14)', '#ac90b2'],
+      media: ['#b06879', 'rgba(176,104,121,0.14)', '#d48c9d'],
+      videoeditor: ['#9c5668', 'rgba(156,86,104,0.14)', '#c27b8d'],
+      music: ['#746c96', 'rgba(116,108,150,0.14)', '#9d95c2'],
+      cloud: ['#5b7e8a', 'rgba(91,126,138,0.14)', '#82a6b3'],
+      tvserver: ['#528076', 'rgba(82,128,118,0.14)', '#78aba0'],
+      drop: ['#697496', 'rgba(105,116,150,0.14)', '#929dc2'],
+      toolbox: ['#786b60', 'rgba(120,107,96,0.15)', '#a39589']
+    };
+    const isDarkMode = getActiveTheme() === 'dark';
+    const iconBadgeStyle = (app: string) => {
+      const [fg, bg, darkFg] = APP_COLORS[app] || ['#78716c', 'rgba(120,113,108,0.13)', '#a8a29e'];
+      const c = isDarkMode ? darkFg : fg;
+      const b = isDarkMode ? bg.replace(/0\.1[45]\)/, '0.18)') : bg;
+      return `color:${c};background:${b};`;
+    };
     const dirRow = (app: string, label: string, meta: string, svgInner: string) => `
       <button type="button" class="t-dir-row" data-j="${app}">
-        <span class="t-dir-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${svgInner}</svg></span>
+        <span class="t-dir-ic" style="${iconBadgeStyle(app)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">${svgInner}</svg></span>
         <span class="t-dir-name">${label}</span>
         <span class="t-dir-meta">${meta}</span>
       </button>
     `;
     const quickItem = (app: string, label: string, meta: string, svgInner: string) => `
       <button type="button" class="t-quick-cell" data-j="${app}">
-        <span class="t-quick-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${svgInner}</svg></span>
+        <span class="t-quick-ic" style="${iconBadgeStyle(app)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">${svgInner}</svg></span>
         <span class="t-quick-txt"><strong>${label}</strong><span>${meta}</span></span>
       </button>
     `;
