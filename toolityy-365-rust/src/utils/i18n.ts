@@ -269,19 +269,37 @@ export function applySuiteLanguage(lang: string): UiStrings {
     setLang: (l: string) => applySuiteLanguage(l)
   };
 
-  // Update static shell labels (preserving active Ultra Girly theme branding/button if enabled)
+  // Update static shell labels cleanly (strip emoji clutter in desktop toolbar)
+  const stripLead = (t: string) => t.replace(/^[\p{Extended_Pictographic}\p{Emoji_Presentation}\u2600-\u27bf\ufe0f]+\s*/gu, '').trim();
   const isGirly = document.body.classList.contains('t365-girly');
   const isDark = document.body.classList.contains('t365-dark');
   const sub = document.querySelector('.t365-brand-text span');
   if (sub && !isGirly) sub.textContent = s.brandSub;
   const pill = document.querySelector('.t365-local-pill');
-  if (pill) pill.textContent = s.localPill;
+  if (pill) pill.textContent = stripLead(s.localPill);
   const openBtn = document.getElementById('topOpenFileBtn');
-  if (openBtn) openBtn.textContent = s.openFile;
+  if (openBtn) {
+    const lbl = openBtn.querySelector('.t-lbl');
+    if (lbl) lbl.textContent = stripLead(s.openFile);
+    else openBtn.textContent = stripLead(s.openFile);
+  }
   const defBtn = document.getElementById('topDefaultAppsBtn');
-  if (defBtn) defBtn.textContent = s.defaultApps;
+  if (defBtn) {
+    const lbl = defBtn.querySelector('.t-lbl');
+    if (lbl) lbl.textContent = stripLead(s.defaultApps);
+    else defBtn.textContent = stripLead(s.defaultApps);
+  }
   const thBtn = document.getElementById('topThemeBtn');
-  if (thBtn) thBtn.textContent = isGirly ? '💖 Ultra Girly' : isDark ? '🌙 Sombre' : '☀️ Clair';
+  if (thBtn) {
+    const lbl = thBtn.querySelector('.t-lbl');
+    if (isGirly) {
+      thBtn.innerHTML = '💖 <span class="t-lbl">Ultra Girly</span>';
+    } else if (lbl) {
+      lbl.textContent = isDark ? 'Sombre' : 'Clair';
+    } else {
+      thBtn.textContent = isDark ? 'Sombre' : 'Clair';
+    }
+  }
 
   const groups = document.querySelectorAll('.t365-nav-group');
   if (groups[0]) groups[0].textContent = s.grpMail;

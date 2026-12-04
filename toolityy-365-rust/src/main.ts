@@ -268,7 +268,13 @@ function applyAppearance() {
 
   const topThemeBtn = document.getElementById('topThemeBtn');
   if (topThemeBtn) {
-    topThemeBtn.innerHTML = isGirly ? '💖 Ultra Girly' : isDark ? '🌙 Sombre' : '☀️ Clair';
+    if (isGirly) {
+      topThemeBtn.innerHTML = '💖 <span class="t-lbl">Ultra Girly</span>';
+    } else if (isDark) {
+      topThemeBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg><span class="t-lbl">Sombre</span>';
+    } else {
+      topThemeBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="6.34" y2="6.34"/><line x1="17.66" y1="17.66" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/><line x1="4.93" y1="19.07" x2="6.34" y2="17.66"/><line x1="17.66" y1="6.34" x2="19.07" y2="4.93"/></svg><span class="t-lbl">Clair</span>';
+    }
     topThemeBtn.title = 'Changer le thème (Clair / Sombre / Ultra Girly)';
   }
 
@@ -715,93 +721,203 @@ async function renderHomeView() {
   const openTasks = tasksList.filter((t) => !t.done);
 
   const isGirlyTheme = getActiveTheme() === 'girly';
-  const proTile = (app: string, title: string, desc: string, grad: string, glow: string, svgInner: string) => {
-    const g = isGirlyTheme ? GIRLY_TILE_STYLES[app] : null;
-    const finalGrad = g ? g.grad : grad;
-    const finalGlow = g ? g.glow : glow;
-    const finalSvg = g ? g.svg : svgInner;
-    return `
-    <button type="button" class="t-app-tile" data-j="${app}">
-      <div class="t-app-tile-badge" style="background:${finalGrad};--tile-glow:${finalGlow};">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">${finalSvg}</svg>
-      </div>
-      <div class="t-app-tile-copy">
-        <strong>${title}</strong>
-        <span>${desc}</span>
-      </div>
-    </button>
-  `;
-  };
-
-  v.innerHTML = `
-    ${updateInfo?.updateAvailable && !updateDismissed ? `
-      <div class="t-upd-banner">
-        <div><strong>Nouvelle version v${esc(updateInfo.latestVersion)} disponible</strong> — ${esc(updateInfo.notes || 'Améliorations et nouveautés prêtes à installer.')}</div>
-        <div class="t-row">
-          <button type="button" class="t-btn t-btn-primary t-btn-sm" id="hUpdNow">Mettre à jour</button>
-          <button type="button" class="t-btn t-btn-sm" id="hUpdHide">Plus tard</button>
-        </div>
-      </div>
-    ` : ''}
-
-    <div class="t-hero">
-      <div class="t-hero-copy">
-        <div class="t-hero-kicker">100 % local • Sans abonnement • Zéro publicité</div>
-        <h2>Bienvenue dans Toolityy Suite</h2>
-        <p>E-mails, bureautique, PDF, studio photo, montage vidéo et outils système réunis dans un espace rapide et épuré.</p>
-      </div>
-      <div class="t-hero-actions">
-        <button type="button" class="t-btn t-hero-btn-main" id="hOpenBtn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg> Ouvrir un fichier</button>
-        <button type="button" class="t-btn t-hero-btn-ghost" id="hTplBtn">Modèles (300+)</button>
-        <button type="button" class="t-btn t-hero-btn-ghost" id="hDefBtn">Par défaut</button>
+  const updateBannerHtml = updateInfo?.updateAvailable && !updateDismissed ? `
+    <div class="t-upd-banner">
+      <div><strong>Mise à jour v${esc(updateInfo.latestVersion)} disponible</strong> — ${esc(updateInfo.notes || 'Nouvelle version prête à installer.')}</div>
+      <div class="t-row">
+        <button type="button" class="t-btn t-btn-primary t-btn-sm" id="hUpdNow">Mettre à jour</button>
+        <button type="button" class="t-btn t-btn-sm" id="hUpdHide">Plus tard</button>
       </div>
     </div>
+  ` : '';
 
-    <div class="t-grid-5" style="margin-bottom:22px;">
-      ${proTile('mail', 'Messagerie', 'E-mails en direct, règles, brouillons & délégation', 'linear-gradient(135deg,#3b82f6,#1d4ed8)', 'rgba(37,99,235,0.28)', '<rect x="2" y="4" width="20" height="16" rx="2.5"/><polyline points="22 6 12 13 2 6"/>')}
-      ${proTile('calendar', 'Calendrier', 'Vos rendez-vous, anniversaires et rappels', 'linear-gradient(135deg,#fb7185,#e11d48)', 'rgba(244,63,94,0.28)', '<rect x="3" y="4" width="18" height="18" rx="2.5"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>')}
-      ${proTile('contacts', 'Contacts', 'Carnet d’adresses et import Google / iPhone', 'linear-gradient(135deg,#38bdf8,#0284c7)', 'rgba(14,165,233,0.28)', '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>')}
-      ${proTile('notes', 'Notes &amp; Tâches', 'Vos mémos et votre liste de choses à faire', 'linear-gradient(135deg,#fbbf24,#d97706)', 'rgba(245,158,11,0.28)', '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>')}
-      ${proTile('docs', 'Écrire', 'Courriers, CV et documents .docx', 'linear-gradient(135deg,#60a5fa,#4f46e5)', 'rgba(59,130,246,0.28)', '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/>')}
-      ${proTile('sheets', 'Tableur', 'Budget, tableaux .xlsx, formules et graphiques', 'linear-gradient(135deg,#34d399,#059669)', 'rgba(16,185,129,0.28)', '<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/>')}
-      ${proTile('slides', 'Diaporama', 'Créer et projeter vos présentations .pptx', 'linear-gradient(135deg,#fb923c,#ea580c)', 'rgba(249,115,22,0.28)', '<rect x="2" y="4" width="20" height="13" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/><polyline points="7 12 10 9 13 11 17 7"/>')}
-      ${proTile('pdf', 'Éditeur PDF', 'Remplir, signer, biffer et modifier vos PDF', 'linear-gradient(135deg,#f87171,#dc2626)', 'rgba(239,68,68,0.28)', '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18l4-4-2-2-4 4v2h2z"/>')}
-      ${proTile('photos', 'Studio Photo', 'Calques, détourage 1 clic et retouche avancée', 'linear-gradient(135deg,#a78bfa,#7c3aed)', 'rgba(139,92,246,0.28)', '<rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>')}
-      ${proTile('media', 'Lecteur Vidéo', 'Films locaux, flux réseau, sous-titres et son 200 %', 'linear-gradient(135deg,#f472b6,#db2777)', 'rgba(236,72,153,0.28)', '<rect x="2" y="4" width="20" height="16" rx="2.5"/><polygon points="10 9 16 12 10 15 10 9" fill="currentColor" stroke="none"/>')}
-      ${proTile('videoeditor', 'Montage Vidéo', 'Timeline multipiste, découpe, titres & export', 'linear-gradient(135deg,#fb7185,#be123c)', 'rgba(244,63,94,0.28)', '<path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/><line x1="6" y1="5" x2="6" y2="19"/><line x1="11" y1="5" x2="11" y2="19"/>')}
-      ${proTile('music', 'Musique Hi-Fi', 'Égaliseur 10 bandes, crossfade et audio haute fidélité', 'linear-gradient(135deg,#c084fc,#6366f1)', 'rgba(168,85,247,0.28)', '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>')}
-      ${proTile('cloud', 'Mes Clouds', 'OneDrive, Google Drive, Dropbox et iCloud', 'linear-gradient(135deg,#22d3ee,#2563eb)', 'rgba(6,182,212,0.28)', '<path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/>')}
-      ${proTile('tvserver', 'Serveur TV', 'Partagez films & musiques sur votre Smart TV', 'linear-gradient(135deg,#2dd4bf,#0d9488)', 'rgba(20,184,166,0.28)', '<rect x="2" y="7" width="20" height="15" rx="2"/><polyline points="17 2 12 7 7 2"/>')}
-      ${proTile('drop', 'Toolityy Drop', 'Transfert PC ↔ Téléphone instantané par QR Code', 'linear-gradient(135deg,#38bdf8,#6366f1)', 'rgba(6,182,212,0.28)', '<rect x="7" y="2" width="10" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/><path d="M2 8a15 15 0 0 1 0 8"/><path d="M22 8a15 15 0 0 0 0 8"/>')}
-      ${proTile('toolbox', 'Boîte à outils', 'Coffre-fort, Radar Disque, Broyeur & utilitaires PC', 'linear-gradient(135deg,#475569,#1e293b)', 'rgba(51,65,85,0.25)', '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>')}
-    </div>
-
-    <div class="t-grid-2">
-      <div class="t-card">
-        <div class="t-between" style="margin-bottom:12px;">
-          <h3 style="margin:0;font-size:0.95rem;font-weight:700;display:flex;align-items:center;gap:8px;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--t-accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg> Fichiers récents</h3>
-          <button type="button" class="t-btn t-btn-sm" id="hPick">Parcourir…</button>
+  if (isGirlyTheme) {
+    const proTile = (app: string, title: string, desc: string, grad: string, glow: string, svgInner: string) => {
+      const g = GIRLY_TILE_STYLES[app];
+      const finalGrad = g ? g.grad : grad;
+      const finalGlow = g ? g.glow : glow;
+      const finalSvg = g ? g.svg : svgInner;
+      return `
+      <button type="button" class="t-app-tile" data-j="${app}">
+        <div class="t-app-tile-badge" style="background:${finalGrad};--tile-glow:${finalGlow};">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">${finalSvg}</svg>
         </div>
-        ${!recents.length ? '<p class="t-muted" style="margin:8px 0 4px;">Vos documents, photos et vidéos ouverts apparaîtront ici.</p>' : `<div class="t-recent-list">${recents.slice(0, 6).map((r) => `
-          <div class="t-recent-row">
-            <span class="t-recent-name" title="${esc(r.path)}">${esc(r.name)}</span>
-            <button type="button" class="t-btn t-btn-sm" data-rec="${esc(r.path)}">Ouvrir</button>
-          </div>
-        `).join('')}</div>`}
+        <div class="t-app-tile-copy">
+          <strong>${title}</strong>
+          <span>${desc}</span>
+        </div>
+      </button>
+    `;
+    };
+    v.innerHTML = `
+      ${updateBannerHtml}
+      <div class="t-hero">
+        <div class="t-hero-copy">
+          <h2>Toolityy Suite — Édition Ultra Girly ♡</h2>
+          <p>Vos documents, e-mails, retouches photo et médias, en local sur votre ordinateur.</p>
+        </div>
+        <div class="t-hero-actions">
+          <button type="button" class="t-btn t-hero-btn-main" id="hOpenBtn">Ouvrir un fichier</button>
+          <button type="button" class="t-btn t-hero-btn-ghost" id="hTplBtn">Modèles (300+)</button>
+          <button type="button" class="t-btn t-hero-btn-ghost" id="hDefBtn">Par défaut</button>
+        </div>
       </div>
-      <div class="t-card">
-        <h3 style="margin:0 0 12px;font-size:0.95rem;font-weight:700;">Aperçu du jour</h3>
-        <div style="display:flex;flex-direction:column;gap:8px;font-size:0.85rem;">
-          <div class="t-home-stat-row"><span class="t-home-stat-k">Agenda</span><span class="t-home-stat-v">${todayEvs.length ? todayEvs.map((e) => `${esc(e.time)} ${esc(e.title)}`).join(' • ') : 'Aucun rendez-vous aujourd’hui'}</span></div>
-          <div class="t-home-stat-row"><span class="t-home-stat-k">Tâches</span><span class="t-home-stat-v">${openTasks.length} en cours</span></div>
-          <div class="t-home-stat-row" style="flex-direction:column;align-items:stretch;gap:6px;">
-            <div class="t-between"><span class="t-home-stat-k">Mémoire système</span><span class="t-home-stat-v">${mon.memPct} %</span></div>
-            <div class="t-bar"><div style="width:${mon.memPct}%;"></div></div>
+      <div class="t-grid-5" style="margin-bottom:22px;">
+        ${proTile('mail', 'Messagerie', 'Boîte de réception unifiée', '', '', '')}
+        ${proTile('calendar', 'Calendrier', 'Rendez-vous & rappels', '', '', '')}
+        ${proTile('contacts', 'Contacts', 'Carnet d’adresses local', '', '', '')}
+        ${proTile('notes', 'Notes & Tâches', 'Mémos et suivi', '', '', '')}
+        ${proTile('docs', 'Écrire', 'Documents .docx', '', '', '')}
+        ${proTile('sheets', 'Tableur', 'Feuilles .xlsx', '', '', '')}
+        ${proTile('slides', 'Diaporama', 'Présentations .pptx', '', '', '')}
+        ${proTile('pdf', 'Éditeur PDF', 'Édition & signature', '', '', '')}
+        ${proTile('photos', 'Studio Photo', 'Calques & retouche', '', '', '')}
+        ${proTile('media', 'Lecteur Vidéo', 'Vidéo tous formats', '', '', '')}
+        ${proTile('videoeditor', 'Montage Vidéo', 'Timeline multipiste', '', '', '')}
+        ${proTile('music', 'Musique Hi-Fi', 'Égaliseur 10 bandes', '', '', '')}
+        ${proTile('cloud', 'Mes Clouds', 'Dossiers connectés', '', '', '')}
+        ${proTile('tvserver', 'Serveur TV', 'Diffusion DLNA locale', '', '', '')}
+        ${proTile('drop', 'Toolityy Drop', 'Partage Wi-Fi QR Code', '', '', '')}
+        ${proTile('toolbox', 'Boîte à outils', 'Utilitaires & coffre', '', '', '')}
+      </div>
+      <div class="t-grid-2">
+        <div class="t-card">
+          <div class="t-between" style="margin-bottom:12px;"><h3 style="margin:0;font-size:0.95rem;">Fichiers récents</h3><button type="button" class="t-btn t-btn-sm" id="hPick">Parcourir…</button></div>
+          ${!recents.length ? '<p class="t-muted" style="margin:6px 0;">Aucun fichier récent.</p>' : `<div class="t-recent-list">${recents.slice(0, 6).map((r) => `<div class="t-recent-row"><span class="t-recent-name" title="${esc(r.path)}">${esc(r.name)}</span><button type="button" class="t-btn t-btn-sm" data-rec="${esc(r.path)}">Ouvrir</button></div>`).join('')}</div>`}
+        </div>
+        <div class="t-card">
+          <h3 style="margin:0 0 12px;font-size:0.95rem;">Aujourd’hui</h3>
+          <div style="display:flex;flex-direction:column;gap:8px;font-size:0.85rem;">
+            <div class="t-home-stat-row"><span class="t-home-stat-k">Agenda</span><span class="t-home-stat-v">${todayEvs.length ? todayEvs.map((e) => `${esc(e.time)} ${esc(e.title)}`).join(' • ') : 'Rien aujourd’hui'}</span></div>
+            <div class="t-home-stat-row"><span class="t-home-stat-k">Tâches</span><span class="t-home-stat-v">${openTasks.length} en cours</span></div>
+            <div class="t-home-stat-row" style="flex-direction:column;align-items:stretch;gap:6px;"><div class="t-between"><span class="t-home-stat-k">Mémoire</span><span class="t-home-stat-v">${mon.memPct} %</span></div><div class="t-bar"><div style="width:${mon.memPct}%;"></div></div></div>
           </div>
         </div>
       </div>
-    </div>
-  `;
+    `;
+  } else {
+    const dirRow = (app: string, label: string, meta: string, svgInner: string) => `
+      <button type="button" class="t-dir-row" data-j="${app}">
+        <span class="t-dir-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${svgInner}</svg></span>
+        <span class="t-dir-name">${label}</span>
+        <span class="t-dir-meta">${meta}</span>
+      </button>
+    `;
+    const quickItem = (app: string, label: string, meta: string, svgInner: string) => `
+      <button type="button" class="t-quick-cell" data-j="${app}">
+        <span class="t-quick-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${svgInner}</svg></span>
+        <span class="t-quick-txt"><strong>${label}</strong><span>${meta}</span></span>
+      </button>
+    `;
+    v.innerHTML = `
+      ${updateBannerHtml}
+
+      <div class="t-ws-head">
+        <div>
+          <h2 class="t-ws-title">Espace de travail</h2>
+          <p class="t-ws-sub">Bureautique, messagerie et studios multimédias locaux — aucun compte requis.</p>
+        </div>
+        <div class="t-ws-actions">
+          <button type="button" class="t-btn t-btn-primary" id="hOpenBtn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg> Ouvrir un fichier</button>
+          <button type="button" class="t-btn" id="hTplBtn">Modèles (300+)</button>
+          <button type="button" class="t-btn" id="hDefBtn">Par défaut</button>
+        </div>
+      </div>
+
+      <div class="t-quick-strip" role="group" aria-label="Création rapide">
+        ${quickItem('docs', 'Document', '.docx / .md', '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/>')}
+        ${quickItem('sheets', 'Tableur', '.xlsx / .csv', '<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/>')}
+        ${quickItem('slides', 'Diaporama', '.pptx 16:9', '<rect x="2" y="4" width="20" height="13" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>')}
+        ${quickItem('pdf', 'Studio PDF', 'Signer & éditer', '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18l4-4-2-2-4 4v2h2z"/>')}
+        ${quickItem('mail', 'Messagerie', 'IMAP / SMTP', '<rect x="2" y="4" width="20" height="16" rx="2.5"/><polyline points="22 6 12 13 2 6"/>')}
+        ${quickItem('photos', 'Studio Photo', 'Calques & RAW', '<rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>')}
+      </div>
+
+      <div class="t-wb-split">
+        <div class="t-wb-col">
+          <div class="t-panel">
+            <div class="t-panel-head">
+              <h3>Applications</h3>
+              <span class="t-muted" style="font-size:0.74rem;">16 outils intégrés</span>
+            </div>
+            <div class="t-dir-sections">
+              <div class="t-dir-col">
+                <div class="t-dir-label">Communication &amp; Agenda</div>
+                ${dirRow('mail', 'Messagerie', 'IMAP', '<rect x="2" y="4" width="20" height="16" rx="2.5"/><polyline points="22 6 12 13 2 6"/>')}
+                ${dirRow('calendar', 'Calendrier', '.ics', '<rect x="3" y="4" width="18" height="18" rx="2.5"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>')}
+                ${dirRow('contacts', 'Contacts', '.vcf', '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>')}
+                ${dirRow('notes', 'Notes &amp; Tâches', 'Local', '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>')}
+                <div class="t-dir-label" style="margin-top:10px;">Bureautique</div>
+                ${dirRow('docs', 'Écrire', '.docx', '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>')}
+                ${dirRow('sheets', 'Tableur', '.xlsx', '<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="3" x2="9" y2="21"/>')}
+                ${dirRow('slides', 'Diaporama', '.pptx', '<rect x="2" y="4" width="20" height="13" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/>')}
+                ${dirRow('pdf', 'Éditeur PDF', '.pdf', '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M12 18l4-4-2-2-4 4v2h2z"/>')}
+              </div>
+              <div class="t-dir-col">
+                <div class="t-dir-label">Création &amp; Multimédia</div>
+                ${dirRow('photos', 'Studio Photo', 'Calques', '<rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>')}
+                ${dirRow('media', 'Lecteur Vidéo', '.mp4/.mkv', '<rect x="2" y="4" width="20" height="16" rx="2.5"/><polygon points="10 9 16 12 10 15 10 9" fill="currentColor" stroke="none"/>')}
+                ${dirRow('videoeditor', 'Montage Vidéo', 'FFmpeg', '<path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/>')}
+                ${dirRow('music', 'Musique Hi-Fi', 'EQ 10', '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>')}
+                <div class="t-dir-label" style="margin-top:10px;">Réseau &amp; Système</div>
+                ${dirRow('cloud', 'Mes Clouds', 'Montage', '<path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/>')}
+                ${dirRow('tvserver', 'Serveur TV', 'DLNA', '<rect x="2" y="7" width="20" height="15" rx="2"/><polyline points="17 2 12 7 7 2"/>')}
+                ${dirRow('drop', 'Toolityy Drop', 'Wi-Fi QR', '<rect x="7" y="2" width="10" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/>')}
+                ${dirRow('toolbox', 'Boîte à outils', 'AES / Disque', '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>')}
+              </div>
+            </div>
+          </div>
+
+          <div class="t-panel">
+            <div class="t-panel-head">
+              <h3>Fichiers récents</h3>
+              <button type="button" class="t-btn t-btn-sm" id="hPick">Parcourir…</button>
+            </div>
+            ${!recents.length ? '<div class="t-muted" style="padding:10px 4px;font-size:0.82rem;">Aucun document ouvert récemment. Glissez un fichier n’importe où dans la fenêtre ou cliquez sur « Ouvrir un fichier ».</div>' : `<div class="t-recent-list">${recents.slice(0, 6).map((r) => `
+              <div class="t-recent-row">
+                <span class="t-recent-name" title="${esc(r.path)}">${esc(r.name)}</span>
+                <button type="button" class="t-btn t-btn-sm" data-rec="${esc(r.path)}">Ouvrir</button>
+              </div>
+            `).join('')}</div>`}
+          </div>
+        </div>
+
+        <div class="t-wb-col">
+          <div class="t-panel">
+            <div class="t-panel-head">
+              <h3>Aujourd’hui</h3>
+              <span class="t-muted" style="font-size:0.74rem;">${new Date().toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' })}</span>
+            </div>
+            <div class="t-agenda-list">
+              <div class="t-agenda-row">
+                <span class="t-agenda-k">Agenda</span>
+                <span class="t-agenda-v">${todayEvs.length ? todayEvs.map((e) => `${esc(e.time)} ${esc(e.title)}`).join(' • ') : 'Aucun rendez-vous'}</span>
+              </div>
+              <div class="t-agenda-row">
+                <span class="t-agenda-k">Tâches</span>
+                <span class="t-agenda-v">${openTasks.length} en cours</span>
+              </div>
+              <div class="t-agenda-row" style="flex-direction:column;align-items:stretch;gap:7px;">
+                <div class="t-between"><span class="t-agenda-k">Mémoire vive</span><span class="t-agenda-v">${mon.memPct} %</span></div>
+                <div class="t-bar"><div style="width:${mon.memPct}%;"></div></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="t-panel">
+            <div class="t-panel-head">
+              <h3>Raccourcis clavier</h3>
+            </div>
+            <div class="t-kbd-list">
+              <div class="t-kbd-row"><span>Recherche universelle</span><kbd>Ctrl + K</kbd></div>
+              <div class="t-kbd-row"><span>Ouvrir un fichier par glisser</span><kbd>Déposer</kbd></div>
+              <div class="t-kbd-row"><span>Minuteur Focus</span><kbd>25:00</kbd></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
 
   v.querySelector('#hUpdNow')?.addEventListener('click', () => updateInfo && triggerUpdateInstall(updateInfo.downloadUrl));
   v.querySelector('#hUpdHide')?.addEventListener('click', () => { updateDismissed = true; renderHomeView(); });
@@ -980,15 +1096,17 @@ function renderMailView() {
   // Empty state when NO account configured yet (no confusing demo mailbox!)
   if (!mailState.accounts.length && !mailState.selectedMsg) {
     v.innerHTML = `
-      <div style="margin:auto;text-align:center;max-width:520px;padding:38px 24px;">
-        <div style="font-size:3.5rem;margin-bottom:12px;">✉️</div>
-        <h2 style="margin:0 0 10px;">Bienvenue dans votre Messagerie</h2>
-        <p class="t-muted" style="font-size:0.95rem;line-height:1.55;margin:0 0 22px;">
-          Ajoutez votre adresse e-mail (Gmail, Orange, Free, SFR, LaPoste, Yahoo, iCloud, Hotmail…) pour recevoir et envoyer tous vos messages simplement, sans publicité.
+      <div style="margin:auto;text-align:center;max-width:460px;padding:40px 24px;">
+        <div class="mail-empty-ic" style="margin:0 auto 14px;width:48px;height:48px;border-radius:12px;">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2.5"/><polyline points="22 6 12 13 2 6"/></svg>
+        </div>
+        <h2 style="margin:0 0 8px;font-size:1.18rem;font-weight:700;letter-spacing:-0.015em;">Messagerie</h2>
+        <p class="t-muted" style="font-size:0.86rem;line-height:1.55;margin:0 0 20px;">
+          Configurez une boîte mail (Gmail, Orange, Free, SFR, LaPoste, iCloud, Outlook ou IMAP/SMTP personnalisé) pour relever et envoyer vos messages localement.
         </p>
         <div class="t-row" style="justify-content:center;">
-          <button type="button" class="t-btn t-btn-primary" id="mFirstAdd" style="padding:11px 20px;font-size:0.94rem;">+ Ajouter mon adresse e-mail</button>
-          <button type="button" class="t-btn" id="mFirstEml">📩 Ouvrir un fichier .eml</button>
+          <button type="button" class="t-btn t-btn-primary" id="mFirstAdd" style="padding:9px 18px;">Ajouter un compte e-mail</button>
+          <button type="button" class="t-btn" id="mFirstEml" style="padding:9px 15px;">Ouvrir un .eml</button>
         </div>
       </div>
     `;
@@ -1104,13 +1222,16 @@ function renderMailView() {
     if (ib >= 0) return 1;
     return 0;
   });
-  const folderIcon = (f: MailFolder) =>
-    f.specialUse === '\\Inbox' ? '📥' :
-    f.specialUse === '\\Drafts' ? '📝' :
-    f.specialUse === '\\Sent' ? '📤' :
-    f.specialUse === '\\Junk' ? '🚫' :
-    f.specialUse === '\\Archive' ? '📦' :
-    f.specialUse === '\\Trash' ? '🗑' : '📁';
+  const svgIcon = (d: string, size = 14) =>
+    `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;">${d}</svg>`;
+  const folderSvg = (f: MailFolder) =>
+    f.specialUse === '\\Inbox' ? svgIcon('<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>', 14) :
+    f.specialUse === '\\Drafts' ? svgIcon('<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>', 14) :
+    f.specialUse === '\\Sent' ? svgIcon('<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>', 14) :
+    f.specialUse === '\\Junk' ? svgIcon('<circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>', 14) :
+    f.specialUse === '\\Archive' ? svgIcon('<polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/>', 14) :
+    f.specialUse === '\\Trash' ? svgIcon('<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/>', 14) :
+    svgIcon('<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>', 14);
   const favFolders = orderedFolders.filter((f) => favPaths.includes(f.path));
   const activeFolderName = orderedFolders.find((f) => f.path === mailState.activeFolder)?.name || 'Boîte de réception';
 
@@ -1131,8 +1252,8 @@ function renderMailView() {
             <span class="mail-item-from">
               ${!m.seen ? '<span class="mail-unread-dot" aria-hidden="true"></span>' : ''}
               <span class="mail-sender-name">${esc(extractSenderDisplay(m.from))}</span>
-              ${m.flagged ? '<span title="Important">⭐</span>' : ''}
-              ${hasAtt ? '<span title="Contient une pièce jointe">📎</span>' : ''}
+              ${m.flagged ? `<span title="Important" style="color:#eab308;display:inline-flex;">${svgIcon('<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" fill="currentColor"/>', 12)}</span>` : ''}
+              ${hasAtt ? `<span title="Contient une pièce jointe" style="color:var(--t-muted);display:inline-flex;">${svgIcon('<path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>', 12)}</span>` : ''}
             </span>
             <span class="mail-item-date">${formatMailShortDate(m.date)}</span>
           </div>
@@ -1152,8 +1273,8 @@ function renderMailView() {
   v.innerHTML = `
     <div class="mail-shell">
       <div class="mail-toolbar">
-        <button type="button" class="t-btn t-btn-primary" id="mComp">✏️ Nouveau</button>
-        <button type="button" class="t-btn" id="mSync" title="Synchroniser les messages">${mailState.loading ? '⏳ Synchro…' : '↻ Actualiser'}</button>
+        <button type="button" class="t-btn t-btn-primary" id="mComp">${svgIcon('<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>', 14)} Nouveau</button>
+        <button type="button" class="t-btn" id="mSync" title="Synchroniser les messages">${svgIcon('<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>', 13)} ${mailState.loading ? 'Synchro…' : 'Actualiser'}</button>
         <select class="t-select mail-acc-select" id="mAccSel" title="Changer de boîte mail">
           ${mailState.accounts.length >= 2 ? `<option value="__ALL__" ${mailState.activeAccountId === '__ALL__' ? 'selected' : ''}>Toutes les boîtes (${mailState.accounts.length})</option>` : ''}
           ${mailState.accounts.map((a) => `<option value="${esc(a.id)}" ${mailState.activeAccountId === a.id ? 'selected' : ''}>${esc(formatAccountLabel(a))}</option>`).join('')}
@@ -1161,16 +1282,16 @@ function renderMailView() {
         ${activeAcc ? '<button type="button" class="t-btn t-btn-sm mail-ghost-btn" id="mEditAcc" title="Modifier ce compte mail">Compte</button>' : ''}
         <button type="button" class="t-btn t-btn-sm mail-ghost-btn" id="mAddAcc" title="Ajouter une adresse e-mail">+ Boîte</button>
         <div class="mail-search-wrap">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          ${svgIcon('<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>', 13)}
           <input class="mail-search-input" id="mSearch" value="${esc(mailState.search)}" placeholder="Rechercher…" />
         </div>
-        <div class="t-row" style="gap:5px;">
-          ${getMailIntervalSec() > 0 && getMailIntervalSec() <= 15 ? '<span class="t365-local-pill" title="Actualisation en direct">● En direct</span>' : ''}
-          ${mailPrefs.outOfOffice?.enabled ? `<span class="t365-local-pill" style="background:rgba(217,119,6,0.12);color:#d97706;border-color:rgba(217,119,6,0.3);">Absence active</span>` : ''}
-          <button type="button" class="t-btn t-btn-sm mail-ghost-btn" id="mRulesBtn" title="Règles de tri automatique">⚡ Règles (${(mailPrefs.rules || []).length})</button>
+        <div class="t-row" style="gap:4px;">
+          ${getMailIntervalSec() > 0 && getMailIntervalSec() <= 15 ? '<span class="t365-local-pill" title="Actualisation en direct">En direct</span>' : ''}
+          ${mailPrefs.outOfOffice?.enabled ? `<span class="t365-local-pill" style="background:rgba(217,119,6,0.12);color:#d97706;border-color:rgba(217,119,6,0.3);">Absence</span>` : ''}
+          <button type="button" class="t-btn t-btn-sm mail-ghost-btn" id="mRulesBtn" title="Règles de tri automatique">Règles (${(mailPrefs.rules || []).length})</button>
           <button type="button" class="t-btn t-btn-sm mail-ghost-btn" id="mDelegBtn" title="Boîtes déléguées et absence du bureau">Délégation</button>
-          <button type="button" class="t-btn t-btn-sm mail-ghost-btn" id="mEml" title="Ouvrir un fichier .eml">📩 .eml</button>
-          <button type="button" class="t-btn t-btn-sm mail-ghost-btn" id="mPrefsBtn" title="Paramètres de messagerie">⚙️</button>
+          <button type="button" class="t-btn t-btn-sm mail-ghost-btn" id="mEml" title="Ouvrir un fichier .eml">.eml</button>
+          <button type="button" class="t-btn t-btn-sm mail-ghost-btn" id="mPrefsBtn" title="Paramètres de messagerie">${svgIcon('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>', 14)}</button>
         </div>
       </div>
 
@@ -1191,7 +1312,7 @@ function renderMailView() {
           ${mailState.accounts.length >= 2 ? `
             <div class="mail-side-head">
               <span>COMPTES</span>
-              <button type="button" id="mSideAddAcc" title="Ajouter un compte">＋</button>
+              <button type="button" id="mSideAddAcc" title="Ajouter un compte">+</button>
             </div>
             <button type="button" class="mail-folder-btn ${mailState.activeAccountId === '__ALL__' ? 'active' : ''}" data-mswitch-acc="__ALL__">
               <span>Toutes les boîtes</span>
@@ -1201,7 +1322,7 @@ function renderMailView() {
                 <button type="button" class="mail-folder-btn ${a.id === mailState.activeAccountId ? 'active' : ''}" data-mswitch-acc="${esc(a.id)}" style="flex:1;min-width:0;" title="${esc(a.email)}">
                   <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(a.name || a.email)}</span>
                 </button>
-                <button type="button" class="mail-mini-icon-btn" data-medit-acc="${esc(a.id)}" title="Configurer ${esc(a.email)}">⚙</button>
+                <button type="button" class="mail-mini-icon-btn" data-medit-acc="${esc(a.id)}" title="Configurer ${esc(a.email)}">${svgIcon('<circle cx="12" cy="12" r="3"/>', 12)}</button>
               </div>
             `).join('')}
           ` : ''}
@@ -1210,14 +1331,14 @@ function renderMailView() {
             <div class="mail-side-head"><span>FAVORIS</span></div>
             ${favFolders.map((f) => `
               <button type="button" class="mail-folder-btn ${f.path === mailState.activeFolder ? 'active' : ''}" data-mf="${esc(f.path)}">
-                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${folderIcon(f)} ${esc(f.name)}</span>
+                <span style="display:inline-flex;align-items:center;gap:7px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${folderSvg(f)} <span>${esc(f.name)}</span></span>
               </button>
             `).join('')}
           ` : ''}
 
           <div class="mail-side-head">
             <span title="Glissez un message sur un dossier pour le déplacer">DOSSIERS</span>
-            <button type="button" id="mNewFolderBtn" title="Créer un nouveau dossier">＋</button>
+            <button type="button" id="mNewFolderBtn" title="Créer un nouveau dossier">+</button>
           </div>
           ${orderedFolders.map((f) => {
             const depth = f.specialUse ? 0 : Math.min(3, (f.name.match(/\//g) || []).length);
@@ -1226,7 +1347,7 @@ function renderMailView() {
             return `
               <div class="mail-folder-row" draggable="true" data-mf-drag="${esc(f.path)}" style="padding-left:${depth * 10}px;">
                 <button type="button" class="mail-folder-btn ${f.path === mailState.activeFolder ? 'active' : ''}" data-mf="${esc(f.path)}" style="flex:1;min-width:0;" title="${esc(f.name)}">
-                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${folderIcon(f)} ${esc(shortLabel)}</span>
+                  <span style="display:inline-flex;align-items:center;gap:7px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${folderSvg(f)} <span style="overflow:hidden;text-overflow:ellipsis;">${esc(shortLabel)}</span></span>
                 </button>
                 <button type="button" class="mail-mini-icon-btn ${isFav ? 'is-fav' : ''}" data-mfav="${esc(f.path)}" title="${isFav ? 'Retirer des Favoris' : 'Épingler en Favori'}">${isFav ? '★' : '☆'}</button>
               </div>
@@ -1234,15 +1355,15 @@ function renderMailView() {
           }).join('')}
 
           <div class="mail-side-head"><span>LOCAL</span></div>
-          <button type="button" class="mail-folder-btn" id="mOpenDraftsBtn"><span>📝 Brouillons locaux</span>${mailDrafts.length ? `<span class="mail-side-count">${mailDrafts.length}</span>` : ''}</button>
-          <button type="button" class="mail-folder-btn" id="mOpenOutboxBtn" style="${mailOutbox.length ? 'color:var(--t-warn);font-weight:700;' : ''}"><span>📤 Boîte d’envoi</span>${mailOutbox.length ? `<span class="mail-side-count">${mailOutbox.length}</span>` : ''}</button>
+          <button type="button" class="mail-folder-btn" id="mOpenDraftsBtn"><span style="display:inline-flex;align-items:center;gap:7px;">${svgIcon('<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>', 13)} Brouillons locaux</span>${mailDrafts.length ? `<span class="mail-side-count">${mailDrafts.length}</span>` : ''}</button>
+          <button type="button" class="mail-folder-btn" id="mOpenOutboxBtn" style="${mailOutbox.length ? 'color:var(--t-warn);font-weight:700;' : ''}"><span style="display:inline-flex;align-items:center;gap:7px;">${svgIcon('<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>', 13)} Boîte d’envoi</span>${mailOutbox.length ? `<span class="mail-side-count">${mailOutbox.length}</span>` : ''}</button>
 
           <div class="mail-side-head"><span>CATÉGORIES</span></div>
           ${Object.entries(CAT_DEFS).map(([k, c]) => `<button type="button" class="mail-folder-btn ${mailState.filter === 'cat:' + k ? 'active' : ''}" data-mflt="cat:${k}"><span style="display:inline-flex;align-items:center;gap:7px;"><span style="width:8px;height:8px;border-radius:99px;background:${c.color};display:inline-block;"></span>${c.label}</span></button>`).join('')}
 
           ${delegatesList.length ? `
             <div class="mail-side-head"><span>DÉLÉGATION</span></div>
-            ${delegatesList.map((d) => `<button type="button" class="mail-folder-btn" data-mdeleg-send="${esc(d.id)}" title="${esc(d.email)}">👥 ${esc(d.name || d.email)}</button>`).join('')}
+            ${delegatesList.map((d) => `<button type="button" class="mail-folder-btn" data-mdeleg-send="${esc(d.id)}" title="${esc(d.email)}">${esc(d.name || d.email)}</button>`).join('')}
           ` : ''}
         </div>
 
@@ -1255,8 +1376,8 @@ function renderMailView() {
             <div class="mail-filter-pills">
               <button type="button" class="mail-pill ${mailState.filter === 'all' ? 'active' : ''}" data-mflt="all">Tous</button>
               <button type="button" class="mail-pill ${mailState.filter === 'unread' ? 'active' : ''}" data-mflt="unread">Non lus</button>
-              <button type="button" class="mail-pill ${mailState.filter === 'flagged' ? 'active' : ''}" data-mflt="flagged">⭐</button>
-              <button type="button" class="mail-pill ${mailState.filter === 'att' ? 'active' : ''}" data-mflt="att">📎</button>
+              <button type="button" class="mail-pill ${mailState.filter === 'flagged' ? 'active' : ''}" data-mflt="flagged" title="Messages importants">${svgIcon('<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>', 12)}</button>
+              <button type="button" class="mail-pill ${mailState.filter === 'att' ? 'active' : ''}" data-mflt="att" title="Avec pièces jointes">${svgIcon('<path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>', 12)}</button>
               <select class="t-select mail-compact-sel" id="mSortSel" title="Trier les messages" style="margin-left:auto;">
                 <option value="date_desc" ${sortBy === 'date_desc' ? 'selected' : ''}>Récents</option>
                 <option value="date_asc" ${sortBy === 'date_asc' ? 'selected' : ''}>Anciens</option>
@@ -1269,9 +1390,9 @@ function renderMailView() {
                 <option value="comfortable" ${density === 'comfortable' ? 'selected' : ''}>Aéré</option>
               </select>
               <select class="t-select mail-compact-sel" id="mPaneSel" title="Disposition">
-                <option value="right" ${readingPane === 'right' ? 'selected' : ''}>◫ Droite</option>
-                <option value="bottom" ${readingPane === 'bottom' ? 'selected' : ''}>⬓ Bas</option>
-                <option value="off" ${readingPane === 'off' ? 'selected' : ''}>☰ Liste</option>
+                <option value="right" ${readingPane === 'right' ? 'selected' : ''}>Droite</option>
+                <option value="bottom" ${readingPane === 'bottom' ? 'selected' : ''}>Bas</option>
+                <option value="off" ${readingPane === 'off' ? 'selected' : ''}>Liste</option>
               </select>
             </div>
           </div>
@@ -1280,28 +1401,28 @@ function renderMailView() {
 
         ${readingPane === 'off' ? '' : `
           <div class="mail-col-reader">
-            ${!msg ? '<div class="mail-empty-reader"><div class="mail-empty-ic">✉️</div><strong>Sélectionnez un message</strong><span>Cliquez sur un e-mail dans la liste pour l’afficher ici.</span></div>' : `
+            ${!msg ? `<div class="mail-empty-reader"><div class="mail-empty-ic">${svgIcon('<rect x="2" y="4" width="20" height="16" rx="2.5"/><polyline points="22 6 12 13 2 6"/>', 24)}</div><strong>Sélectionnez un message</strong><span>Cliquez sur un e-mail dans la liste pour l’afficher ici.</span></div>` : `
               <div class="mail-reader-head">
                 <div class="t-between" style="margin-bottom:12px;gap:10px;flex-wrap:wrap;">
                   <h2 class="mail-reader-title">${esc(msg.subject)}</h2>
                   <div class="t-row" style="gap:5px;flex-wrap:wrap;">
-                    <button type="button" class="t-btn t-btn-sm t-btn-primary" id="mRep">↩ Répondre</button>
+                    <button type="button" class="t-btn t-btn-sm t-btn-primary" id="mRep">Répondre</button>
                     <button type="button" class="t-btn t-btn-sm" id="mRepAll">À tous</button>
-                    <button type="button" class="t-btn t-btn-sm" id="mFwd">↪ Transférer</button>
-                    <button type="button" class="t-btn t-btn-sm" id="mArchiveBtn" title="Archiver ce message">📦</button>
-                    <button type="button" class="t-btn t-btn-sm" id="mToggleSeenBtn" title="Marquer Lu / Non lu">${msg.seen ? '📩' : '✓'}</button>
+                    <button type="button" class="t-btn t-btn-sm" id="mFwd">Transférer</button>
+                    <button type="button" class="t-btn t-btn-sm" id="mArchiveBtn" title="Archiver ce message">${svgIcon('<polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/>', 13)}</button>
+                    <button type="button" class="t-btn t-btn-sm" id="mToggleSeenBtn" title="Marquer Lu / Non lu">${msg.seen ? svgIcon('<rect x="2" y="4" width="20" height="16" rx="2.5"/><polyline points="22 6 12 13 2 6"/>', 13) : svgIcon('<polyline points="20 6 9 17 4 12"/>', 13)}</button>
                     <select class="t-select mail-compact-sel" id="mMoveSel" title="Déplacer vers un dossier">
                       <option value="">Déplacer…</option>
-                      ${orderedFolders.filter((f) => f.path !== mailState.activeFolder).map((f) => `<option value="${esc(f.path)}">${folderIcon(f)} ${esc(f.name)}</option>`).join('')}
+                      ${orderedFolders.filter((f) => f.path !== mailState.activeFolder).map((f) => `<option value="${esc(f.path)}">${esc(f.name)}</option>`).join('')}
                     </select>
                     <select class="t-select mail-compact-sel" id="mCatSel" title="Assigner une catégorie">
                       <option value="">Catégorie</option>
-                      ${Object.entries(CAT_DEFS).map(([k, c]) => `<option value="${k}" ${msgCat === k ? 'selected' : ''}>${c.dot} ${c.label}</option>`).join('')}
+                      ${Object.entries(CAT_DEFS).map(([k, c]) => `<option value="${k}" ${msgCat === k ? 'selected' : ''}>${c.label}</option>`).join('')}
                     </select>
-                    <button type="button" class="t-btn t-btn-sm" id="mExpandReaderBtn" title="Ouvrir en grande fenêtre">⛶</button>
-                    <button type="button" class="t-btn t-btn-sm" id="mPrintBtn" title="Imprimer">🖨️</button>
-                    <button type="button" class="t-btn t-btn-sm" id="mStar" title="Important">${msg.flagged ? '⭐' : '☆'}</button>
-                    <button type="button" class="t-btn t-btn-sm t-btn-danger" id="mDel" title="Supprimer">🗑</button>
+                    <button type="button" class="t-btn t-btn-sm" id="mExpandReaderBtn" title="Ouvrir en grande fenêtre">${svgIcon('<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>', 13)}</button>
+                    <button type="button" class="t-btn t-btn-sm" id="mPrintBtn" title="Imprimer">${svgIcon('<polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>', 13)}</button>
+                    <button type="button" class="t-btn t-btn-sm" id="mStar" title="Important">${msg.flagged ? svgIcon('<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" fill="currentColor"/>', 13) : svgIcon('<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>', 13)}</button>
+                    <button type="button" class="t-btn t-btn-sm t-btn-danger" id="mDel" title="Supprimer">${svgIcon('<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>', 13)}</button>
                   </div>
                 </div>
                 <div class="mail-sender-card">
@@ -1317,16 +1438,16 @@ function renderMailView() {
                 ${msgSafety ? renderSafetyBadge(msgSafety) : ''}
                 ${msg.attachments?.length ? `
                   <div class="t-row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--t-border);flex-wrap:wrap;align-items:center;">
-                    <span style="font-size:0.75rem;font-weight:700;color:var(--t-muted);">📎 ${msg.attachments.length} pièce(s) jointe(s) :</span>
+                    <span style="font-size:0.75rem;font-weight:700;color:var(--t-muted);">${msg.attachments.length} pièce(s) jointe(s) :</span>
                     ${msg.attachments.map((a, i) => {
                       const dangerous = /\.(exe|bat|cmd|msi|ps1|vbs|js|scr|hta|com|jar|pif)$/i.test(a.filename || '');
-                      return `<button type="button" class="t-btn t-btn-sm ${dangerous ? 't-btn-danger' : ''}" data-matt="${i}" title="${dangerous ? '⚠️ Attention : fichier exécutable potentiellement dangereux !' : 'Enregistrer la pièce jointe'}">${dangerous ? '⚠️ ' : '📄 '}${esc(a.filename)} (${fmtBytes(a.size)})</button>`;
+                      return `<button type="button" class="t-btn t-btn-sm ${dangerous ? 't-btn-danger' : ''}" data-matt="${i}" title="${dangerous ? 'Attention : fichier exécutable potentiellement dangereux' : 'Enregistrer la pièce jointe'}">${esc(a.filename)} (${fmtBytes(a.size)})</button>`;
                     }).join('')}
                     ${msg.attachments.length > 1 ? `<button type="button" class="t-btn t-btn-primary t-btn-sm" id="mSaveAllAtt">Tout enregistrer</button>` : ''}
                   </div>
                 ` : ''}
                 <div id="mRemoteImgBar" style="display:none;margin-top:10px;padding:7px 11px;border-radius:8px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.3);font-size:0.76rem;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                  <span>🛡️ Images distantes bloquées pour protéger votre confidentialité.</span>
+                  <span>Images distantes bloquées par défaut pour préserver votre confidentialité.</span>
                   <button type="button" class="t-btn t-btn-sm" id="mShowRemoteImgs">Afficher les images</button>
                 </div>
               </div>
@@ -3228,7 +3349,9 @@ async function renderSettingsView() {
     const mm = String(Math.floor(focusSec / 60)).padStart(2, '0');
     const ss = String(focusSec % 60).padStart(2, '0');
     focusBtn.classList.toggle('is-active', focusRunning);
-    focusBtn.textContent = focusRunning ? `⏱ ${mm}:${ss}` : (focusSec < 25 * 60 ? `⏸ ${mm}:${ss}` : '⏱ Focus');
+    const clockSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>';
+    const txt = focusRunning ? `${mm}:${ss}` : (focusSec < 25 * 60 ? `${mm}:${ss} (pause)` : 'Focus');
+    focusBtn.innerHTML = `${clockSvg}<span class="t-lbl">${txt}</span>`;
   }
 
   function playFocusChime() {

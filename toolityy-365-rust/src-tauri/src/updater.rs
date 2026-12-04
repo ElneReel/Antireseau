@@ -176,7 +176,19 @@ pub fn check_for_updates() -> UpdateCheckResult {
                 let download_url = manifest
                     .windows
                     .as_ref()
-                    .map(|w| if !w.msi_url.is_empty() { w.msi_url.clone() } else { w.exe_url.clone() })
+                    .map(|w| {
+                        let exe_dir = std::env::current_exe()
+                            .ok()
+                            .and_then(|p| p.parent().map(|d| d.to_string_lossy().to_ascii_lowercase()))
+                            .unwrap_or_default();
+                        if exe_dir.contains("\\appdata\\") && !w.exe_url.is_empty() {
+                            w.exe_url.clone()
+                        } else if !w.msi_url.is_empty() {
+                            w.msi_url.clone()
+                        } else {
+                            w.exe_url.clone()
+                        }
+                    })
                     .unwrap_or_else(|| "https://toolityy.com/suite".into());
 
                 #[cfg(target_os = "macos")]
