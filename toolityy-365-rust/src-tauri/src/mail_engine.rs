@@ -2,6 +2,7 @@ use crate::store;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use lettre::message::{header::ContentType, Attachment, MultiPart, SinglePart};
 use lettre::transport::smtp::authentication::{Credentials, Mechanism};
+use lettre::transport::smtp::client::{Tls, TlsParameters};
 use lettre::{Message, SmtpTransport, Transport};
 use mail_parser::{MessageParser, MimeHeaders};
 use native_tls::TlsConnector;
@@ -162,6 +163,8 @@ pub struct MailMessageDto {
     pub html: String,
     #[serde(default)]
     pub text: String,
+    #[serde(default, rename = "hasAttachments")]
+    pub has_attachments: bool,
     #[serde(default)]
     pub attachments: Vec<MailAttachmentDto>,
 }
@@ -268,51 +271,200 @@ pub fn delete_account(id: &str) -> Result<bool, String> {
 // =========================================================================
 // IMAP4rev1 + SMTP OVER NATIVE TLS
 // =========================================================================
-trait ReadWrite: Read + Write {}
-impl<T: Read + Write> ReadWrite for T {}
+enum ImapStream {
+    Plain(BufReader<TcpStream>),
+    Tls(BufReader<native_tls::TlsStream<TcpStream>>),
+}
+
+impl ImapStream {
+    fn read_raw_line(&mut self) -> Result<Option<Vec<u8>>, String> {
+        let mut buf = Vec::new();
+        let n = match self {
+            ImapStream::Plain(r) => r.read_until(b'\n', &mut buf),
+            ImapStream::Tls(r) => r.read_until(b'\n', &mut buf),
+        }
+        .map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Ok(None);
+        }
+        Ok(Some(buf))
+    }
+
+    fn read_exact_bytes(&mut self, buf: &mut [u8]) -> Result<(), String> {
+        match self {
+            ImapStream::Plain(r) => r.read_exact(buf),
+            ImapStream::Tls(r) => r.read_exact(buf),
+        }
+        .map_err(|e| e.to_string())
+    }
+
+    fn write_all_flush(&mut self, data: &[u8]) -> Result<(), String> {
+        match self {
+            ImapStream::Plain(r) => {
+                r.get_mut().write_all(data).map_err(|e| e.to_string())?;
+                r.get_mut().flush().map_err(|e| e.to_string())
+            }
+            ImapStream::Tls(r) => {
+                r.get_mut().write_all(data).map_err(|e| e.to_string())?;
+                r.get_mut().flush().map_err(|e| e.to_string())
+            }
+        }
+    }
+
+    fn set_read_timeout(&self, dur: Duration) {
+        match self {
+            ImapStream::Plain(r) => {
+                let _ = r.get_ref().set_read_timeout(Some(dur));
+            }
+            ImapStream::Tls(r) => {
+                let _ = r.get_ref().get_ref().set_read_timeout(Some(dur));
+            }
+        }
+    }
+
+    fn upgrade_to_tls(self, host: &str) -> Result<Self, String> {
+        match self {
+            ImapStream::Plain(r) => {
+                let tcp = r.into_inner();
+                let is_local = host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost");
+                let connector = TlsConnector::builder()
+                    .danger_accept_invalid_certs(is_local)
+                    .build()
+                    .map_err(|e| e.to_string())?;
+                let tls = connector
+                    .connect(host, tcp)
+                    .map_err(|e| format!("Négociation STARTTLS impossible avec {} : {}", host, e))?;
+                Ok(ImapStream::Tls(BufReader::new(tls)))
+            }
+            already => Ok(already),
+        }
+    }
+}
+
+struct ImapEntry {
+    line: String,
+    literals: Vec<(String, Vec<u8>)>,
+}
 
 struct ImapSession {
-    reader: BufReader<Box<dyn ReadWrite>>,
+    stream: ImapStream,
     tag_seq: u32,
 }
 
-fn friendly_imap_error(raw: &str, host: &str) -> String {
+fn friendly_auth_error(raw: &str, host: &str) -> String {
     let low = raw.to_ascii_lowercase();
-    if low.contains("authenticationfailed") || low.contains("invalid credentials") || low.contains("login failed") || low.contains("no ") {
+    if low.contains("authenticationfailed")
+        || low.contains("invalid credentials")
+        || low.contains("login failed")
+        || low.contains("authentication failed")
+        || low.contains("bad username")
+        || low.contains("incorrect")
+        || low.contains(" no ")
+        || low.starts_with("no ")
+    {
         if host.contains("gmail") {
             return "Mot de passe refusé par Gmail. Pour Gmail, vous devez utiliser un « Mot de passe d’application » à 16 lettres (créé dans votre Compte Google → Sécurité), et non votre mot de passe habituel.".into();
         }
-        return format!("Identifiant ou mot de passe refusé par le serveur ({}). Cliquez sur « Modifier le compte » pour corriger votre mot de passe.", host);
+        return format!(
+            "Identifiant ou mot de passe refusé par le serveur ({}). Vérifiez vos identifiants dans « Modifier le compte ».",
+            host
+        );
     }
-    format!("Impossible de joindre votre messagerie ({}) : {}", host, raw.trim())
+    if low.contains("privacyrequired") || low.contains("cleartext") || low.contains("tls") {
+        return format!(
+            "Le serveur ({}) exige une connexion chiffrée (SSL/TLS ou STARTTLS) avant l’authentification : {}",
+            host,
+            raw.trim()
+        );
+    }
+    format!("Authentification impossible sur {} : {}", host, raw.trim())
+}
+
+fn parse_trailing_literal_len(segment: &str) -> Option<(usize, String)> {
+    let trimmed = segment.trim_end_matches(['\r', '\n']);
+    if !trimmed.ends_with('}') {
+        return None;
+    }
+    let open = trimmed.rfind('{')?;
+    let inside = &trimmed[open + 1..trimmed.len() - 1];
+    let digits = inside.strip_suffix('+').unwrap_or(inside);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let len = digits.parse::<usize>().ok()?;
+    if len > 50 * 1024 * 1024 {
+        return None;
+    }
+    let prefix = trimmed[..open].trim_end();
+    let key = prefix
+        .split_whitespace()
+        .last()
+        .unwrap_or("")
+        .to_ascii_uppercase();
+    Some((len, key))
+}
+
+fn is_tagged_ok(line: &str, tag: &str) -> Option<Result<(), String>> {
+    let prefix = format!("{} ", tag);
+    if !line.starts_with(&prefix) {
+        return None;
+    }
+    let status_part = line[prefix.len()..].trim_start();
+    if status_part.len() >= 2 && status_part[..2].eq_ignore_ascii_case("OK") {
+        Some(Ok(()))
+    } else {
+        Some(Err(line.trim().to_string()))
+    }
 }
 
 impl ImapSession {
     fn connect(host: &str, port: u16, secure: bool, user: &str, pass: &str, auth_type: &str) -> Result<Self, String> {
         let tcp = TcpStream::connect((host, port))
             .map_err(|e| format!("Connexion au serveur {}:{} impossible ({}). Vérifiez votre connexion Internet ou l’adresse du serveur.", host, port, e))?;
-        let _ = tcp.set_read_timeout(Some(Duration::from_secs(20)));
-        let _ = tcp.set_write_timeout(Some(Duration::from_secs(20)));
+        let _ = tcp.set_read_timeout(Some(Duration::from_secs(25)));
+        let _ = tcp.set_write_timeout(Some(Duration::from_secs(25)));
 
-        let stream: Box<dyn ReadWrite> = if secure {
+        let is_local = host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost");
+        let stream = if secure {
             let connector = TlsConnector::builder()
-                .danger_accept_invalid_certs(host == "127.0.0.1")
+                .danger_accept_invalid_certs(is_local)
                 .build()
                 .map_err(|e| e.to_string())?;
             let tls = connector
                 .connect(host, tcp)
                 .map_err(|e| format!("Connexion sécurisée impossible avec {} : {}", host, e))?;
-            Box::new(tls)
+            ImapStream::Tls(BufReader::new(tls))
         } else {
-            Box::new(tcp)
+            ImapStream::Plain(BufReader::new(tcp))
         };
 
         let mut sess = Self {
-            reader: BufReader::new(stream),
+            stream,
             tag_seq: 0,
         };
-        let mut greet = String::new();
-        sess.reader.read_line(&mut greet).map_err(|e| e.to_string())?;
+        let greet_bytes = sess
+            .stream
+            .read_raw_line()?
+            .ok_or_else(|| "Le serveur a fermé la connexion immédiatement.".to_string())?;
+        let greet = String::from_utf8_lossy(&greet_bytes).into_owned();
+        if greet.to_ascii_uppercase().starts_with("* BYE") {
+            return Err(format!("Connexion refusée par {} : {}", host, greet.trim()));
+        }
+
+        if !secure {
+            let mut has_starttls = greet.to_ascii_uppercase().contains("STARTTLS");
+            if !has_starttls {
+                if let Ok(caps) = sess.cmd("CAPABILITY") {
+                    has_starttls = caps
+                        .iter()
+                        .any(|c| c.to_ascii_uppercase().contains("STARTTLS"));
+                }
+            }
+            if has_starttls && sess.cmd("STARTTLS").is_ok() {
+                sess.stream = sess.stream.upgrade_to_tls(host)?;
+            }
+        }
+
         if auth_type == "oauth2" {
             let xoauth = format!("user={}\x01auth=Bearer {}\x01\x01", user, pass.trim());
             let b64 = B64.encode(xoauth.as_bytes());
@@ -322,63 +474,59 @@ impl ImapSession {
             let escaped_user = user.replace('\\', "\\\\").replace('"', "\\\"");
             let escaped_pass = pass.replace('\\', "\\\\").replace('"', "\\\"");
             sess.cmd(&format!("LOGIN \"{}\" \"{}\"", escaped_user, escaped_pass))
-                .map_err(|e| friendly_imap_error(&e, host))?;
+                .map_err(|e| friendly_auth_error(&e, host))?;
         }
         Ok(sess)
     }
 
-    fn cmd(&mut self, command: &str) -> Result<Vec<String>, String> {
+    fn cmd_with_literals(&mut self, command: &str) -> Result<Vec<ImapEntry>, String> {
         self.tag_seq += 1;
         let tag = format!("A{:04}", self.tag_seq);
         let wire = format!("{} {}\r\n", tag, command);
-        self.reader.get_mut().write_all(wire.as_bytes()).map_err(|e| e.to_string())?;
-        self.reader.get_mut().flush().map_err(|e| e.to_string())?;
+        self.stream.write_all_flush(wire.as_bytes())?;
 
-        let mut lines = Vec::new();
+        let mut entries = Vec::new();
         loop {
-            let mut line = String::new();
-            let n = self.reader.read_line(&mut line).map_err(|e| e.to_string())?;
-            if n == 0 {
+            let Some(first_raw) = self.stream.read_raw_line()? else {
                 return Err("Connexion interrompue par le serveur.".into());
-            }
-            if line.starts_with(&tag) {
-                if line.contains(" OK") {
-                    return Ok(lines);
-                } else {
-                    return Err(line.trim().to_string());
+            };
+            let first_line = String::from_utf8_lossy(&first_raw).into_owned();
+            if let Some(done) = is_tagged_ok(&first_line, &tag) {
+                match done {
+                    Ok(()) => return Ok(entries),
+                    Err(err_line) => return Err(err_line),
                 }
             }
-            lines.push(line);
+
+            let mut combined = first_line.trim_end_matches(['\r', '\n']).to_string();
+            let mut current = combined.clone();
+            let mut literals = Vec::new();
+
+            while let Some((lit_len, key)) = parse_trailing_literal_len(&current) {
+                let mut lit_buf = vec![0u8; lit_len];
+                self.stream.read_exact_bytes(&mut lit_buf)?;
+                literals.push((key, lit_buf));
+
+                let Some(next_raw) = self.stream.read_raw_line()? else {
+                    return Err("Connexion interrompue pendant la lecture d’un message.".into());
+                };
+                let next_seg = String::from_utf8_lossy(&next_raw)
+                    .trim_end_matches(['\r', '\n'])
+                    .to_string();
+                combined.push_str(&next_seg);
+                current = next_seg;
+            }
+
+            entries.push(ImapEntry {
+                line: combined,
+                literals,
+            });
         }
     }
 
-    fn fetch_raw_rfc822_by_uid(&mut self, uid: u32) -> Result<Vec<u8>, String> {
-        self.tag_seq += 1;
-        let tag = format!("A{:04}", self.tag_seq);
-        let wire = format!("{} UID FETCH {} (BODY.PEEK[])\r\n", tag, uid);
-        self.reader.get_mut().write_all(wire.as_bytes()).map_err(|e| e.to_string())?;
-        self.reader.get_mut().flush().map_err(|e| e.to_string())?;
-
-        let mut raw_body = Vec::new();
-        loop {
-            let mut line = String::new();
-            let n = self.reader.read_line(&mut line).map_err(|e| e.to_string())?;
-            if n == 0 { break; }
-            if line.starts_with(&tag) {
-                if line.contains(" OK") { break; }
-                return Err(format!("Impossible de télécharger le message : {}", line.trim()));
-            }
-            if let Some(open) = line.rfind('{') {
-                if let Some(close) = line[open..].find('}') {
-                    if let Ok(lit_len) = line[open + 1..open + close].trim().parse::<usize>() {
-                        let mut buf = vec![0u8; lit_len];
-                        self.reader.read_exact(&mut buf).map_err(|e| e.to_string())?;
-                        raw_body = buf;
-                    }
-                }
-            }
-        }
-        Ok(raw_body)
+    fn cmd(&mut self, command: &str) -> Result<Vec<String>, String> {
+        let entries = self.cmd_with_literals(command)?;
+        Ok(entries.into_iter().map(|e| e.line).collect())
     }
 
     fn logout(mut self) {
@@ -388,12 +536,30 @@ impl ImapSession {
 
 fn build_smtp_transport(host: &str, port: u16, secure: bool, user: &str, pass: &str, auth_type: &str) -> Result<SmtpTransport, String> {
     let creds = Credentials::new(user.to_string(), pass.trim().to_string());
+    let is_local = host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost");
     let mut builder = if secure {
-        SmtpTransport::relay(host).map_err(|e| e.to_string())?
+        if is_local {
+            let tls_params = TlsParameters::builder(host.to_string())
+                .dangerous_accept_invalid_certs(true)
+                .build()
+                .map_err(|e| e.to_string())?;
+            SmtpTransport::builder_dangerous(host).tls(Tls::Wrapper(tls_params))
+        } else {
+            SmtpTransport::relay(host).map_err(|e| e.to_string())?
+        }
+    } else if is_local {
+        let tls_params = TlsParameters::builder(host.to_string())
+            .dangerous_accept_invalid_certs(true)
+            .build()
+            .map_err(|e| e.to_string())?;
+        SmtpTransport::builder_dangerous(host).tls(Tls::Opportunistic(tls_params))
     } else {
         SmtpTransport::starttls_relay(host).map_err(|e| e.to_string())?
     };
-    builder = builder.port(port).credentials(creds);
+    builder = builder
+        .port(port)
+        .timeout(Some(Duration::from_secs(20)))
+        .credentials(creds);
     if auth_type == "oauth2" {
         builder = builder.authentication(vec![Mechanism::Xoauth2]);
     }
@@ -410,7 +576,7 @@ pub struct InboxStatusDto {
 pub fn check_inbox_status(account_id: &str, folder: &str) -> Result<InboxStatusDto, String> {
     let (acc, pass) = find_account_with_pass(account_id)?;
     let mut sess = ImapSession::connect(&acc.imap_host, acc.imap_port, acc.imap_secure, &acc.email, &pass, &acc.auth_type)?;
-    let lines = sess.cmd(&format!("STATUS \"{}\" (MESSAGES UNSEEN UIDNEXT)", folder.replace('"', "\\\"")))?;
+    let lines = sess.cmd(&format!("STATUS \"{}\" (MESSAGES UNSEEN UIDNEXT)", escape_imap_string(folder)))?;
     sess.logout();
 
     let mut messages = 0u32;
@@ -481,32 +647,149 @@ fn decode_imap_utf7(input: &str) -> String {
     out
 }
 
+fn unescape_imap_quoted(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(next) = chars.next() {
+                out.push(next);
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+pub(crate) fn parse_imap_list_entry(line: &str, literals: &[(String, Vec<u8>)]) -> Option<(String, String)> {
+    let trimmed = line.trim_end_matches(['\r', '\n']);
+    let upper_prefix = trimmed.get(..6)?.to_ascii_uppercase();
+    if upper_prefix != "* LIST" && upper_prefix != "* LSUB" {
+        return None;
+    }
+    let attr_start = trimmed.find('(')?;
+    let attr_rel_end = trimmed[attr_start + 1..].find(')')?;
+    let attr_end = attr_start + 1 + attr_rel_end;
+    let attrs_upper = trimmed[attr_start + 1..attr_end].to_ascii_uppercase();
+
+    let mut rest = trimmed[attr_end + 1..].trim_start();
+    // Skip hierarchy delimiter ("/" or NIL)
+    if let Some(after_q) = rest.strip_prefix('"') {
+        let mut esc = false;
+        let mut end_idx = None;
+        for (idx, ch) in after_q.char_indices() {
+            if esc {
+                esc = false;
+            } else if ch == '\\' {
+                esc = true;
+            } else if ch == '"' {
+                end_idx = Some(idx);
+                break;
+            }
+        }
+        if let Some(ei) = end_idx {
+            rest = after_q[ei + 1..].trim_start();
+        }
+    } else if let Some(ws) = rest.find(char::is_whitespace) {
+        rest = rest[ws..].trim_start();
+    }
+
+    let path_raw = if !literals.is_empty() && rest.trim_start().starts_with('{') {
+        String::from_utf8_lossy(&literals.last().unwrap().1).into_owned()
+    } else {
+        let mbox_part = rest.trim();
+        if let Some(after_q) = mbox_part.strip_prefix('"') {
+            let mut esc = false;
+            let mut raw_inner = String::new();
+            for ch in after_q.chars() {
+                if esc {
+                    raw_inner.push('\\');
+                    raw_inner.push(ch);
+                    esc = false;
+                } else if ch == '\\' {
+                    esc = true;
+                } else if ch == '"' {
+                    break;
+                } else {
+                    raw_inner.push(ch);
+                }
+            }
+            unescape_imap_quoted(&raw_inner)
+        } else {
+            mbox_part.to_string()
+        }
+    };
+
+    if path_raw.is_empty() {
+        return None;
+    }
+    Some((attrs_upper, path_raw))
+}
+
 pub fn list_folders(account_id: &str) -> Result<Vec<MailFolder>, String> {
     let (acc, pass) = find_account_with_pass(account_id)?;
     let mut sess = ImapSession::connect(&acc.imap_host, acc.imap_port, acc.imap_secure, &acc.email, &pass, &acc.auth_type)?;
-    let lines = sess.cmd("LIST \"\" \"*\"")?;
+    let entries = sess.cmd_with_literals("LIST \"\" \"*\"")?;
     sess.logout();
 
     let mut folders = Vec::new();
-    for l in lines {
-        if !l.starts_with("* LIST") { continue; }
-        let path_raw = l.trim().rsplit(' ').next().unwrap_or("INBOX").trim_matches('"').to_string();
+    for entry in entries {
+        let Some((attrs_upper, path_raw)) = parse_imap_list_entry(&entry.line, &entry.literals) else {
+            continue;
+        };
         let decoded_name = decode_imap_utf7(&path_raw);
         let lower = decoded_name.to_ascii_lowercase();
+        if (attrs_upper.contains("\\NOSELECT") || attrs_upper.contains("\\NONEXISTENT")) && lower != "inbox" {
+            continue;
+        }
+        let short_name = decoded_name
+            .rsplit(|c| c == '/' || c == '.')
+            .next()
+            .unwrap_or(&decoded_name)
+            .to_string();
+
         let (special, label) = if lower == "inbox" {
             ("\\Inbox", "Boîte de réception".to_string())
-        } else if l.contains("\\Sent") || lower == "sent" || lower.ends_with("/sent") || lower.contains("envoy") {
+        } else if attrs_upper.contains("\\SENT")
+            || lower == "sent"
+            || lower == "sent items"
+            || lower == "sent messages"
+            || lower.ends_with("/sent")
+            || lower.ends_with(".sent")
+            || lower.contains("envoy")
+        {
             ("\\Sent", "Messages envoyés".to_string())
-        } else if l.contains("\\Drafts") || lower == "drafts" || lower.ends_with("/drafts") || lower.contains("brouillon") {
+        } else if attrs_upper.contains("\\DRAFTS")
+            || lower == "drafts"
+            || lower.ends_with("/drafts")
+            || lower.ends_with(".drafts")
+            || lower.contains("brouillon")
+        {
             ("\\Drafts", "Brouillons".to_string())
-        } else if l.contains("\\Trash") || lower == "trash" || lower.ends_with("/trash") || lower.contains("corbeille") {
+        } else if attrs_upper.contains("\\TRASH")
+            || lower == "trash"
+            || lower == "deleted"
+            || lower == "deleted items"
+            || lower == "deleted messages"
+            || lower.ends_with("/trash")
+            || lower.ends_with(".trash")
+            || lower.contains("corbeille")
+            || lower.contains("éléments supprimés")
+        {
             ("\\Trash", "Corbeille".to_string())
-        } else if l.contains("\\Junk") || lower == "spam" || lower == "junk" || lower.contains("indesir") || lower.contains("indésir") {
+        } else if attrs_upper.contains("\\JUNK")
+            || lower == "spam"
+            || lower == "junk"
+            || lower == "junk email"
+            || lower.contains("indesir")
+            || lower.contains("indésir")
+        {
             ("\\Junk", "Indésirables".to_string())
-        } else if l.contains("\\Archive") || lower == "archive" || lower == "archives" {
+        } else if attrs_upper.contains("\\ARCHIVE") || lower == "archive" || lower == "archives" {
             ("\\Archive", "Archives".to_string())
         } else {
-            ("", decoded_name)
+            ("", short_name)
         };
         folders.push(MailFolder { path: path_raw, name: label, special_use: special.into() });
     }
@@ -530,6 +813,10 @@ pub fn list_folders(account_id: &str) -> Result<Vec<MailFolder>, String> {
     Ok(folders)
 }
 
+fn escape_imap_string(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
 pub fn fetch_folder_messages(account_id: &str, folder: &str, limit: usize) -> Result<Vec<MailMessageDto>, String> {
     let cache_name = format!("mail-cache/{}_{}.json", account_id, folder.replace(|c: char| !c.is_ascii_alphanumeric(), "_"));
     let cache_path = store::get_appdata_root().join(&cache_name);
@@ -537,10 +824,10 @@ pub fn fetch_folder_messages(account_id: &str, folder: &str, limit: usize) -> Re
 
     let res: Result<Vec<MailMessageDto>, String> = (|| {
         let mut sess = ImapSession::connect(&acc.imap_host, acc.imap_port, acc.imap_secure, &acc.email, &pass, &acc.auth_type)?;
-        let sel_lines = sess.cmd(&format!("SELECT \"{}\"", folder.replace('"', "\\\"")))?;
+        let sel_lines = sess.cmd(&format!("SELECT \"{}\"", escape_imap_string(folder)))?;
         let mut exists: usize = 0;
         for l in sel_lines {
-            if l.contains(" EXISTS") {
+            if l.to_ascii_uppercase().contains(" EXISTS") {
                 if let Some(num) = l.split_whitespace().nth(1).and_then(|s| s.parse::<usize>().ok()) {
                     exists = num;
                 }
@@ -550,42 +837,83 @@ pub fn fetch_folder_messages(account_id: &str, folder: &str, limit: usize) -> Re
             sess.logout();
             return Ok(vec![]);
         }
-        let start = exists.saturating_sub(limit.max(1) - 1).max(1);
-        let uid_lines = sess.cmd(&format!("FETCH {}:{} (UID FLAGS)", start, exists))?;
-        let mut items: Vec<(u32, bool, bool)> = Vec::new();
-        for l in uid_lines {
-            if let Some(uid_pos) = l.find("UID ") {
-                let rest = &l[uid_pos + 4..];
-                let uid_str: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-                if let Ok(uid) = uid_str.parse::<u32>() {
-                    items.push((uid, l.contains("\\Seen"), l.contains("\\Flagged")));
-                }
+        let take_n = limit.max(1).min(50);
+        let start = exists.saturating_sub(take_n - 1).max(1);
+
+        let batch_cmd = format!(
+            "FETCH {}:{} (UID FLAGS BODYSTRUCTURE BODY.PEEK[HEADER] BODY.PEEK[TEXT]<0.3072>)",
+            start, exists
+        );
+        let entries = match sess.cmd_with_literals(&batch_cmd) {
+            Ok(rows) => rows,
+            Err(_) => {
+                // Fallback for minimal IMAP servers that disallow BODY.PEEK[TEXT]<0.N> or BODYSTRUCTURE in batch
+                sess.cmd_with_literals(&format!("FETCH {}:{} (UID FLAGS BODY.PEEK[HEADER])", start, exists))?
             }
-        }
-        items.reverse();
+        };
+
         let mut out = Vec::new();
-        for (uid, seen, flagged) in items.into_iter().take(limit.min(50)) {
-            if let Ok(raw) = sess.fetch_raw_rfc822_by_uid(uid) {
-                let mut dto = parse_raw_email_bytes(&raw, folder, uid, false);
-                dto.seen = seen;
-                dto.flagged = flagged;
-                out.push(dto);
+        for entry in entries {
+            let line_upper = entry.line.to_ascii_uppercase();
+            let uid_opt = line_upper
+                .find("UID ")
+                .and_then(|pos| {
+                    let digits: String = entry.line[pos + 4..].chars().take_while(|c| c.is_ascii_digit()).collect();
+                    digits.parse::<u32>().ok()
+                });
+            let Some(uid) = uid_opt else {
+                continue;
+            };
+            let seen = line_upper.contains("\\SEEN");
+            let flagged = line_upper.contains("\\FLAGGED");
+            let header_bytes = entry
+                .literals
+                .iter()
+                .find(|(k, _)| k.contains("BODY[HEADER") || k.contains("RFC822.HEADER"))
+                .map(|(_, b)| b.as_slice())
+                .unwrap_or(&[]);
+            let text_bytes = entry
+                .literals
+                .iter()
+                .find(|(k, _)| k.contains("BODY[TEXT"))
+                .map(|(_, b)| b.as_slice())
+                .unwrap_or(&[]);
+
+            let mut combined_sample = Vec::with_capacity(header_bytes.len() + text_bytes.len() + 4);
+            combined_sample.extend_from_slice(header_bytes);
+            if !header_bytes.ends_with(b"\n") {
+                combined_sample.extend_from_slice(b"\r\n");
             }
+            combined_sample.extend_from_slice(b"\r\n");
+            combined_sample.extend_from_slice(text_bytes);
+
+            let mut dto = parse_raw_email_bytes(&combined_sample, folder, uid, false);
+            dto.seen = seen;
+            dto.flagged = flagged;
+            if line_upper.contains("\"ATTACHMENT\"")
+                || String::from_utf8_lossy(header_bytes).to_ascii_lowercase().contains("multipart/mixed")
+            {
+                dto.has_attachments = true;
+            }
+            out.push(dto);
         }
+        out.reverse();
         sess.logout();
         Ok(out)
     })();
 
     match res {
         Ok(list) => {
+            if let Some(parent) = cache_path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
             if let Ok(txt) = serde_json::to_string_pretty(&list) {
                 let _ = fs::write(&cache_path, txt);
             }
             Ok(list)
         }
         Err(err) => {
-            // Do NOT hide password errors behind cache!
-            if err.contains("Mot de passe") || err.contains("refusé") {
+            if err.contains("Mot de passe") || err.contains("refusé") || err.contains("OAuth2") {
                 return Err(err);
             }
             if let Ok(txt) = fs::read_to_string(&cache_path) {
@@ -601,11 +929,164 @@ pub fn fetch_folder_messages(account_id: &str, folder: &str, limit: usize) -> Re
 pub fn fetch_message_body(account_id: &str, folder: &str, uid: u32) -> Result<MailMessageDto, String> {
     let (acc, pass) = find_account_with_pass(account_id)?;
     let mut sess = ImapSession::connect(&acc.imap_host, acc.imap_port, acc.imap_secure, &acc.email, &pass, &acc.auth_type)?;
-    sess.cmd(&format!("SELECT \"{}\"", folder.replace('"', "\\\"")))?;
-    let raw = sess.fetch_raw_rfc822_by_uid(uid)?;
+    sess.cmd(&format!("SELECT \"{}\"", escape_imap_string(folder)))?;
+    sess.stream.set_read_timeout(Duration::from_secs(60));
+    let entries = sess
+        .cmd_with_literals(&format!("UID FETCH {} (FLAGS BODY.PEEK[])", uid))
+        .map_err(|e| format!("Impossible de télécharger le message : {}", e))?;
+    sess.stream.set_read_timeout(Duration::from_secs(25));
+
+    let mut flagged = false;
+    let mut raw_opt: Option<Vec<u8>> = None;
+    for entry in entries {
+        if entry.line.to_ascii_uppercase().contains("\\FLAGGED") {
+            flagged = true;
+        }
+        if raw_opt.is_none() {
+            if let Some((_, bytes)) = entry
+                .literals
+                .iter()
+                .find(|(k, _)| k.contains("BODY[]") || k.contains("RFC822"))
+            {
+                raw_opt = Some(bytes.clone());
+            } else if let Some((_, bytes)) = entry.literals.iter().max_by_key(|(_, b)| b.len()) {
+                raw_opt = Some(bytes.clone());
+            }
+        }
+    }
+    let raw = raw_opt.ok_or_else(|| "Ce message n’existe plus sur le serveur ou est vide.".to_string())?;
     let _ = sess.cmd(&format!("UID STORE {} +FLAGS (\\Seen)", uid));
     sess.logout();
-    Ok(parse_raw_email_bytes(&raw, folder, uid, true))
+    let mut dto = parse_raw_email_bytes(&raw, folder, uid, true);
+    dto.seen = true;
+    dto.flagged = flagged;
+    Ok(dto)
+}
+
+fn strip_tag_block(input: &str, open_tag: &str, close_tag: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while !rest.is_empty() {
+        let lower = rest.to_ascii_lowercase();
+        if let Some(start) = lower.find(open_tag) {
+            out.push_str(&rest[..start]);
+            let after = &rest[start..];
+            let after_low = &lower[start..];
+            if let Some(end_rel) = after_low.find(close_tag) {
+                rest = &after[end_rel + close_tag.len()..];
+            } else {
+                break;
+            }
+        } else {
+            out.push_str(rest);
+            break;
+        }
+    }
+    out
+}
+
+fn decode_html_entities(s: &str) -> String {
+    let basic = s
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&eacute;", "é")
+        .replace("&egrave;", "è")
+        .replace("&ecirc;", "ê")
+        .replace("&agrave;", "à")
+        .replace("&ccedil;", "ç");
+    let mut out = String::with_capacity(basic.len());
+    let mut rest = basic.as_str();
+    while let Some(amp) = rest.find("&#") {
+        out.push_str(&rest[..amp]);
+        let after = &rest[amp + 2..];
+        if let Some(semi) = after.find(';').filter(|&pos| pos > 0 && pos <= 8) {
+            let num_str = &after[..semi];
+            let code = if let Some(hex_str) = num_str.strip_prefix('x').or_else(|| num_str.strip_prefix('X')) {
+                u32::from_str_radix(hex_str, 16).ok()
+            } else {
+                num_str.parse::<u32>().ok()
+            };
+            if let Some(ch) = code.and_then(char::from_u32) {
+                out.push(ch);
+                rest = &after[semi + 1..];
+                continue;
+            }
+        }
+        out.push_str("&#");
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+pub(crate) fn html_to_plain_text(html: &str) -> String {
+    let cleaned = strip_tag_block(html, "<style", "</style>");
+    let cleaned = strip_tag_block(&cleaned, "<script", "</script>");
+    let cleaned = strip_tag_block(&cleaned, "<head", "</head>");
+    let cleaned = strip_tag_block(&cleaned, "<!--", "-->");
+
+    let mut plain = String::with_capacity(cleaned.len());
+    let mut in_tag = false;
+    let mut tag_buf = String::new();
+    for ch in cleaned.chars() {
+        if in_tag {
+            if ch == '>' {
+                in_tag = false;
+                let tag_low = tag_buf.trim().to_ascii_lowercase();
+                let name = tag_low.split_whitespace().next().unwrap_or("").trim_start_matches('/');
+                if matches!(name, "br" | "p" | "div" | "li" | "tr" | "h1" | "h2" | "h3" | "h4" | "blockquote") {
+                    plain.push('\n');
+                }
+                tag_buf.clear();
+            } else if tag_buf.len() < 128 {
+                tag_buf.push(ch);
+            }
+        } else if ch == '<' {
+            in_tag = true;
+            tag_buf.clear();
+        } else {
+            plain.push(ch);
+        }
+    }
+    decode_html_entities(&plain)
+        .lines()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn replace_cid_ignore_case(html: &str, cid: &str, data_uri: &str) -> (String, bool) {
+    let target = format!("cid:{}", cid);
+    let target_low = target.to_ascii_lowercase();
+    let html_low = html.to_ascii_lowercase();
+    if !html_low.contains(&target_low) {
+        return (html.to_string(), false);
+    }
+    let mut out = String::with_capacity(html.len() + data_uri.len());
+    let mut last = 0;
+    let mut matched = false;
+    while let Some(pos) = html_low[last..].find(&target_low) {
+        let abs = last + pos;
+        let after_idx = abs + target.len();
+        let next_ch = html[after_idx..].chars().next();
+        if matches!(next_ch, None | Some('"') | Some('\'') | Some(')') | Some(' ') | Some('>')) {
+            out.push_str(&html[last..abs]);
+            out.push_str(data_uri);
+            last = after_idx;
+            matched = true;
+        } else {
+            out.push_str(&html[last..abs + 4]);
+            last = abs + 4;
+        }
+    }
+    out.push_str(&html[last..]);
+    (out, matched)
 }
 
 pub fn parse_raw_email_bytes(raw: &[u8], folder: &str, uid: u32, include_body: bool) -> MailMessageDto {
@@ -629,36 +1110,84 @@ pub fn parse_raw_email_bytes(raw: &[u8], folder: &str, uid: u32, include_body: b
 
         let subject = msg.subject().unwrap_or("(Sans objet)").to_string();
         let date = msg.date().map(|d| d.to_rfc3339()).unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
-        let text = msg.body_text(0).map(|s| s.to_string()).unwrap_or_default();
-        let html = if include_body { msg.body_html(0).map(|s| s.to_string()).unwrap_or_default() } else { String::new() };
-        let snippet: String = text.chars().take(120).collect();
 
-        let attachments = if include_body {
-            msg.attachments().enumerate().map(|(idx, att)| {
-                let data = att.contents();
-                MailAttachmentDto {
+        let mut text = msg.body_text(0).map(|s| s.replace('\u{00a0}', " ")).unwrap_or_default();
+        let mut html = msg.body_html(0).map(|s| s.to_string()).unwrap_or_default();
+
+        if text.trim().is_empty() && !html.trim().is_empty() {
+            text = html_to_plain_text(&html);
+        }
+
+        let mut attachments = Vec::new();
+        let mut has_attachments = false;
+
+        for (idx, att) in msg.attachments().enumerate() {
+            let data = att.contents();
+            let ctype = att
+                .content_type()
+                .map(|ct| format!("{}/{}", ct.c_type, ct.c_subtype.as_deref().unwrap_or("octet-stream")))
+                .unwrap_or_else(|| "application/octet-stream".into());
+
+            if include_body && !html.is_empty() {
+                if let Some(cid_raw) = att.content_id() {
+                    let cid = cid_raw.trim().trim_start_matches('<').trim_end_matches('>');
+                    if !cid.is_empty() {
+                        let data_uri = format!("data:{};base64,{}", ctype, B64.encode(data));
+                        let (next_html, replaced) = replace_cid_ignore_case(&html, cid, &data_uri);
+                        html = next_html;
+                        if replaced {
+                            continue;
+                        }
+                    }
+                }
+            } else if att.content_id().is_some() && ctype.starts_with("image/") && att.attachment_name().is_none() {
+                continue;
+            }
+
+            has_attachments = true;
+            if include_body {
+                attachments.push(MailAttachmentDto {
                     idx,
                     filename: att.attachment_name().unwrap_or("piece-jointe").to_string(),
-                    content_type: att.content_type().map(|ct| format!("{}/{}", ct.c_type, ct.c_subtype.as_deref().unwrap_or("octet-stream"))).unwrap_or_else(|| "application/octet-stream".into()),
+                    content_type: ctype,
                     size: data.len(),
                     content_base64: B64.encode(data),
-                }
-            }).collect()
-        } else {
-            vec![]
-        };
+                });
+            }
+        }
+
+        let snippet: String = text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(140)
+            .collect();
 
         MailMessageDto {
-            uid, folder: folder.into(), seen: true, flagged: false,
-            from, to, cc, subject, date, snippet,
-            html, text: if include_body { text } else { String::new() }, attachments,
+            uid,
+            folder: folder.into(),
+            seen: true,
+            flagged: false,
+            from,
+            to,
+            cc,
+            subject,
+            date,
+            snippet,
+            html: if include_body { html } else { String::new() },
+            text: if include_body { text } else { String::new() },
+            has_attachments,
+            attachments,
         }
     } else {
+        let lossy = String::from_utf8_lossy(raw).to_string();
         MailMessageDto {
             uid, folder: folder.into(), seen: true, flagged: false,
             from: "(Inconnu)".into(), to: String::new(), cc: String::new(),
             subject: "(Message illisible)".into(), date: chrono::Utc::now().to_rfc3339(),
-            snippet: String::new(), html: String::new(), text: String::from_utf8_lossy(raw).to_string(),
+            snippet: String::new(), html: String::new(), text: if include_body { lossy } else { String::new() },
+            has_attachments: false,
             attachments: vec![],
         }
     }
@@ -772,7 +1301,7 @@ pub fn send_mail(account_id: &str, payload: SendMailPayload) -> Result<String, S
 pub fn delete_message(account_id: &str, folder: &str, uid: u32) -> Result<bool, String> {
     let (acc, pass) = find_account_with_pass(account_id)?;
     let mut sess = ImapSession::connect(&acc.imap_host, acc.imap_port, acc.imap_secure, &acc.email, &pass, &acc.auth_type)?;
-    sess.cmd(&format!("SELECT \"{}\"", folder.replace('"', "\\\"")))?;
+    sess.cmd(&format!("SELECT \"{}\"", escape_imap_string(folder)))?;
     sess.cmd(&format!("UID STORE {} +FLAGS (\\Deleted)", uid))?;
     let _ = sess.cmd("EXPUNGE");
     sess.logout();
@@ -782,7 +1311,7 @@ pub fn delete_message(account_id: &str, folder: &str, uid: u32) -> Result<bool, 
 pub fn toggle_flag(account_id: &str, folder: &str, uid: u32, flagged: bool) -> Result<bool, String> {
     let (acc, pass) = find_account_with_pass(account_id)?;
     let mut sess = ImapSession::connect(&acc.imap_host, acc.imap_port, acc.imap_secure, &acc.email, &pass, &acc.auth_type)?;
-    sess.cmd(&format!("SELECT \"{}\"", folder.replace('"', "\\\"")))?;
+    sess.cmd(&format!("SELECT \"{}\"", escape_imap_string(folder)))?;
     let op = if flagged { "+FLAGS" } else { "-FLAGS" };
     sess.cmd(&format!("UID STORE {} {} (\\Flagged)", uid, op))?;
     sess.logout();
@@ -792,7 +1321,7 @@ pub fn toggle_flag(account_id: &str, folder: &str, uid: u32, flagged: bool) -> R
 pub fn set_seen(account_id: &str, folder: &str, uid: u32, seen: bool) -> Result<bool, String> {
     let (acc, pass) = find_account_with_pass(account_id)?;
     let mut sess = ImapSession::connect(&acc.imap_host, acc.imap_port, acc.imap_secure, &acc.email, &pass, &acc.auth_type)?;
-    sess.cmd(&format!("SELECT \"{}\"", folder.replace('"', "\\\"")))?;
+    sess.cmd(&format!("SELECT \"{}\"", escape_imap_string(folder)))?;
     let op = if seen { "+FLAGS" } else { "-FLAGS" };
     sess.cmd(&format!("UID STORE {} {} (\\Seen)", uid, op))?;
     sess.logout();
@@ -805,8 +1334,8 @@ pub fn move_message(account_id: &str, from_folder: &str, to_folder: &str, uid: u
     }
     let (acc, pass) = find_account_with_pass(account_id)?;
     let mut sess = ImapSession::connect(&acc.imap_host, acc.imap_port, acc.imap_secure, &acc.email, &pass, &acc.auth_type)?;
-    sess.cmd(&format!("SELECT \"{}\"", from_folder.replace('"', "\\\"")))?;
-    sess.cmd(&format!("UID COPY {} \"{}\"", uid, to_folder.replace('"', "\\\"")))?;
+    sess.cmd(&format!("SELECT \"{}\"", escape_imap_string(from_folder)))?;
+    sess.cmd(&format!("UID COPY {} \"{}\"", uid, escape_imap_string(to_folder)))?;
     sess.cmd(&format!("UID STORE {} +FLAGS (\\Deleted)", uid))?;
     let _ = sess.cmd("EXPUNGE");
     sess.logout();
@@ -820,7 +1349,7 @@ pub fn create_folder(account_id: &str, folder_name: &str) -> Result<bool, String
     }
     let (acc, pass) = find_account_with_pass(account_id)?;
     let mut sess = ImapSession::connect(&acc.imap_host, acc.imap_port, acc.imap_secure, &acc.email, &pass, &acc.auth_type)?;
-    sess.cmd(&format!("CREATE \"{}\"", clean.replace('"', "\\\"")))?;
+    sess.cmd(&format!("CREATE \"{}\"", escape_imap_string(clean)))?;
     sess.logout();
     Ok(true)
 }
@@ -925,4 +1454,146 @@ pub fn oauth_browser_login(provider: &str, client_id: &str, client_secret: &str)
         return Err(format!("Le serveur OAuth a refusé l’échange ({}).", err_desc));
     }
     Ok(token)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::thread;
+
+    #[test]
+    fn test_parse_imap_list_with_spaces_quotes_and_literals() {
+        let r1 = parse_imap_list_entry(r#"* LIST (\HasNoChildren \Sent) "/" "[Gmail]/Messages envoy&AOk-s""#, &[]);
+        assert_eq!(
+            r1,
+            Some(("\\HASNOCHILDREN \\SENT".into(), "[Gmail]/Messages envoy&AOk-s".into()))
+        );
+
+        let r2 = parse_imap_list_entry(r#"* LIST (\HasNoChildren) NIL "Sent Items""#, &[]);
+        assert_eq!(r2, Some(("\\HASNOCHILDREN".into(), "Sent Items".into())));
+
+        let r3 = parse_imap_list_entry(
+            r#"* LIST (\HasNoChildren \Drafts) "/" {10}"#,
+            &[("\"/\"".into(), b"Brouillons".to_vec())],
+        );
+        assert_eq!(r3, Some(("\\HASNOCHILDREN \\DRAFTS".into(), "Brouillons".into())));
+    }
+
+    #[test]
+    fn test_parse_trailing_literal_ignores_midline_braces() {
+        assert_eq!(
+            parse_trailing_literal_len("* 42 FETCH (UID 101 BODY[HEADER] {245}"),
+            Some((245, "BODY[HEADER]".into()))
+        );
+        assert_eq!(
+            parse_trailing_literal_len("* 42 FETCH (UID 101 BODY[TEXT]<0> {812+}"),
+            Some((812, "BODY[TEXT]<0>".into()))
+        );
+        assert_eq!(parse_trailing_literal_len("Subject: Note {123} importante"), None);
+    }
+
+    #[test]
+    fn test_is_tagged_ok_exact_tag_match() {
+        assert_eq!(is_tagged_ok("A0001 OK Completed\r\n", "A0001"), Some(Ok(())));
+        assert_eq!(is_tagged_ok("A00010 OK Completed\r\n", "A0001"), None);
+        assert!(is_tagged_ok("A0002 NO Folder does not look OK", "A0002").unwrap().is_err());
+    }
+
+    #[test]
+    fn test_html_only_email_and_cid_resolution() {
+        let raw = concat!(
+            "From: Alice <alice@example.com>\r\n",
+            "To: bob@example.com\r\n",
+            "Subject: Facture Toolityy\r\n",
+            "MIME-Version: 1.0\r\n",
+            "Content-Type: multipart/mixed; boundary=\"MIX\"\r\n\r\n",
+            "--MIX\r\n",
+            "Content-Type: multipart/related; boundary=\"REL\"\r\n\r\n",
+            "--REL\r\n",
+            "Content-Type: text/html; charset=utf-8\r\n\r\n",
+            "<html><style>body{color:red}</style><body><p>Bonjour&nbsp;<strong>Jean</strong></p><img src=\"cid:logo123\"></body></html>\r\n",
+            "--REL\r\n",
+            "Content-Type: image/png\r\n",
+            "Content-ID: <logo123>\r\n",
+            "Content-Transfer-Encoding: base64\r\n\r\n",
+            "iVBORw0KGgo=\r\n",
+            "--REL--\r\n",
+            "--MIX\r\n",
+            "Content-Type: application/pdf; name=\"facture.pdf\"\r\n",
+            "Content-Disposition: attachment; filename=\"facture.pdf\"\r\n",
+            "Content-Transfer-Encoding: base64\r\n\r\n",
+            "JVBERi0xLjQ=\r\n",
+            "--MIX--\r\n"
+        );
+        let dto = parse_raw_email_bytes(raw.as_bytes(), "INBOX", 77, true);
+        assert_eq!(dto.subject, "Facture Toolityy");
+        assert!(dto.snippet.contains("Bonjour Jean"), "snippet was: {}", dto.snippet);
+        assert!(dto.text.contains("Bonjour Jean"));
+        assert!(dto.html.contains("data:image/png;base64,iVBORw0KGgo="));
+        assert!(dto.has_attachments);
+        assert_eq!(dto.attachments.len(), 1);
+        assert_eq!(dto.attachments[0].filename, "facture.pdf");
+
+        let list_dto = parse_raw_email_bytes(raw.as_bytes(), "INBOX", 77, false);
+        assert!(list_dto.has_attachments);
+        assert!(list_dto.snippet.contains("Bonjour Jean"));
+        assert!(list_dto.html.is_empty());
+    }
+
+    #[test]
+    fn test_mock_imap_latin1_and_multiline_literal_session() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(sock.try_clone().unwrap());
+            sock.write_all(b"* OK [CAPABILITY IMAP4rev1] Mock Ready\r\n").unwrap();
+
+            loop {
+                let mut cmd = String::new();
+                if reader.read_line(&mut cmd).unwrap_or(0) == 0 {
+                    break;
+                }
+                let tag = cmd.split_whitespace().next().unwrap_or("A0");
+                let upper = cmd.to_ascii_uppercase();
+                if upper.contains("CAPABILITY") {
+                    sock.write_all(b"* CAPABILITY IMAP4rev1\r\n").unwrap();
+                    sock.write_all(format!("{} OK CAPABILITY completed\r\n", tag).as_bytes()).unwrap();
+                } else if upper.contains("LOGIN") {
+                    sock.write_all(format!("{} OK Logged in\r\n", tag).as_bytes()).unwrap();
+                } else if upper.contains("LIST") {
+                    // Send a Latin-1 byte (0xe9) safely inside an untagged LIST line to verify lossy reading never errors
+                    let mut raw_list = b"* LIST (\\HasNoChildren \\Sent) \"/\" \"Messages envoy\xe9s\"\r\n".to_vec();
+                    raw_list.extend_from_slice(format!("{} OK LIST done\r\n", tag).as_bytes());
+                    sock.write_all(&raw_list).unwrap();
+                } else if upper.contains("UID FETCH") {
+                    let body = b"Subject: Test {42} non-utf8 \xe9\r\n\r\nCorps";
+                    let header = format!("* 1 FETCH (UID 501 FLAGS (\\Seen \\Flagged) BODY[] {{{}}}\r\n", body.len());
+                    sock.write_all(header.as_bytes()).unwrap();
+                    sock.write_all(body).unwrap();
+                    sock.write_all(b")\r\n").unwrap();
+                    sock.write_all(format!("{} OK FETCH done\r\n", tag).as_bytes()).unwrap();
+                } else {
+                    sock.write_all(format!("{} OK done\r\n", tag).as_bytes()).unwrap();
+                    if upper.contains("LOGOUT") {
+                        break;
+                    }
+                }
+            }
+        });
+
+        let mut sess = ImapSession::connect("127.0.0.1", port, false, "user@test", "secret", "password").unwrap();
+        let list_entries = sess.cmd_with_literals("LIST \"\" \"*\"").unwrap();
+        assert_eq!(list_entries.len(), 1);
+        let (_, mbox) = parse_imap_list_entry(&list_entries[0].line, &list_entries[0].literals).unwrap();
+        assert!(mbox.starts_with("Messages envoy"));
+
+        let fetch_entries = sess.cmd_with_literals("UID FETCH 501 (FLAGS BODY.PEEK[])").unwrap();
+        assert_eq!(fetch_entries.len(), 1);
+        assert_eq!(fetch_entries[0].literals.len(), 1);
+        assert!(fetch_entries[0].literals[0].1.starts_with(b"Subject: Test {42}"));
+        sess.logout();
+        handle.join().unwrap();
+    }
 }

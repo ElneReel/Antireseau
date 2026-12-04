@@ -184,6 +184,7 @@ export interface MailMessage {
   snippet?: string;
   html?: string;
   text?: string;
+  hasAttachments?: boolean;
   attachments?: MailAttachment[];
   accountId?: string;
   accountEmail?: string;

@@ -1,5 +1,5 @@
 import './styles/app.css';
-import { DocxBlock, FileReadDto, MailAccount, MailFolder, MailMessage, rustApi, UpdateCheckResult } from './api/tauriBridge';
+import { DocxBlock, FileReadDto, MailAccount, MailFolder, MailMessage, MailProvider, rustApi, UpdateCheckResult } from './api/tauriBridge';
 import { ensureDocumentFonts, populateFontSelect, preloadCachedFonts } from './api/fonts';
 import { mountRustSheets, SheetsController } from './apps/sheets';
 import { mountPhotoViewer, PhotoViewerController } from './apps/photos';
@@ -300,7 +300,7 @@ async function applyThemeSelection(nextTheme: SuiteThemeMode) {
   applyAppearance();
   if (currentAppId === 'home') void renderHomeView();
   if (currentAppId === 'settings') void renderSettingsView();
-  await rustApi.storeSet('settings', appSettings);
+  await rustApi.storeSet('settings', appSettings).catch(() => false);
   if (nextTheme === 'girly') {
     showToast('💖 Thème Ultra Girly activé !');
   }
@@ -652,8 +652,8 @@ document.getElementById('topPinWinBtn')?.addEventListener('click', async () => {
   winPinned = !winPinned;
   await rustApi.setWindowAlwaysOnTop(winPinned).catch(() => {});
   const btn = document.getElementById('topPinWinBtn')!;
-  btn.textContent = winPinned ? '📌 Épinglée' : '📌';
-  btn.style.borderColor = winPinned ? 'var(--t-accent)' : '';
+  btn.classList.toggle('is-active', winPinned);
+  btn.title = winPinned ? 'Fenêtre épinglée au premier plan (cliquer pour libérer)' : 'Garder cette fenêtre toujours au premier plan';
   showToast(winPinned ? 'Fenêtre épinglée au premier plan !' : 'Fenêtre désépinglée.');
 });
 document.getElementById('topDefaultAppsBtn')!.addEventListener('click', () => switchApp('settings'));
@@ -706,7 +706,10 @@ function showUpdatePopup(info: UpdateCheckResult) {
 // =========================================================================
 async function renderHomeView() {
   const v = document.getElementById('view-home')!;
-  const [recents, mon] = await Promise.all([rustApi.getRecents(), rustApi.getSystemMonitor()]);
+  const [recents, mon] = await Promise.all([
+    rustApi.getRecents().catch(() => [] as Awaited<ReturnType<typeof rustApi.getRecents>>),
+    rustApi.getSystemMonitor().catch(() => ({ cpuPct: 0, memPct: 0, memUsedMb: 0, memTotalMb: 0, cpuCount: 0, uptimeSec: 0 }))
+  ]);
   const todayIso = new Date().toISOString().slice(0, 10);
   const todayEvs = calendarEvents.filter((e) => e.date === todayIso);
   const openTasks = tasksList.filter((t) => !t.done);
@@ -719,11 +722,13 @@ async function renderHomeView() {
     const finalSvg = g ? g.svg : svgInner;
     return `
     <button type="button" class="t-app-tile" data-j="${app}">
-      <div class="t-app-tile-badge" style="background:${finalGrad};box-shadow:0 8px 18px -4px ${finalGlow},inset 0 1px 0 rgba(255,255,255,0.35);">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${finalSvg}</svg>
+      <div class="t-app-tile-badge" style="background:${finalGrad};--tile-glow:${finalGlow};">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">${finalSvg}</svg>
       </div>
-      <strong>${title}</strong>
-      <span>${desc}</span>
+      <div class="t-app-tile-copy">
+        <strong>${title}</strong>
+        <span>${desc}</span>
+      </div>
     </button>
   `;
   };
@@ -740,54 +745,58 @@ async function renderHomeView() {
     ` : ''}
 
     <div class="t-hero">
-      <div>
+      <div class="t-hero-copy">
+        <div class="t-hero-kicker">100 % local • Sans abonnement • Zéro publicité</div>
         <h2>Bienvenue dans Toolityy Suite</h2>
-        <p>Tout ce dont vous avez besoin au quotidien dans un seul logiciel simple, gratuit et sans publicité : vos e-mails, vos documents, vos photos, vos vidéos et votre calendrier, 100 % privés sur votre ordinateur.</p>
+        <p>E-mails, bureautique, PDF, studio photo, montage vidéo et outils système réunis dans un espace rapide et épuré.</p>
       </div>
-      <div style="display:flex;flex-direction:column;gap:8px;flex-shrink:0;">
-        <button type="button" class="t-btn t-btn-primary" id="hOpenBtn" style="background:#ffffff;color:#1e3a8a;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg> Ouvrir un fichier</button>
-        <button type="button" class="t-btn" id="hTplBtn" style="background:rgba(255,255,255,0.2);color:#fff;border-color:rgba(255,255,255,0.35);">📚 Modèles CV, Lettres &amp; SoutienCitoyen</button>
-        <button type="button" class="t-btn" id="hDefBtn" style="background:rgba(255,255,255,0.14);color:#fff;border-color:rgba(255,255,255,0.28);"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg> Lecteur par défaut</button>
+      <div class="t-hero-actions">
+        <button type="button" class="t-btn t-hero-btn-main" id="hOpenBtn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg> Ouvrir un fichier</button>
+        <button type="button" class="t-btn t-hero-btn-ghost" id="hTplBtn">Modèles (300+)</button>
+        <button type="button" class="t-btn t-hero-btn-ghost" id="hDefBtn">Par défaut</button>
       </div>
     </div>
 
-    <div class="t-grid-5" style="margin-bottom:20px;">
-      ${proTile('mail', 'Messagerie', 'E-mails en direct, règles, brouillons & délégation', 'linear-gradient(135deg,#2563eb,#1d4ed8)', 'rgba(37,99,235,0.45)', '<rect x="2" y="4" width="20" height="16" rx="2.5"/><polyline points="22 6 12 13 2 6"/>')}
-      ${proTile('calendar', 'Calendrier', 'Vos rendez-vous, anniversaires et rappels', 'linear-gradient(135deg,#f43f5e,#e11d48)', 'rgba(244,63,94,0.45)', '<rect x="3" y="4" width="18" height="18" rx="2.5"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>')}
-      ${proTile('contacts', 'Contacts', 'Carnet d’adresses et import Google / iPhone', 'linear-gradient(135deg,#0ea5e9,#0284c7)', 'rgba(14,165,233,0.45)', '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>')}
-      ${proTile('notes', 'Notes &amp; Tâches', 'Vos mémos et votre liste de choses à faire', 'linear-gradient(135deg,#f59e0b,#d97706)', 'rgba(245,158,11,0.45)', '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>')}
-      ${proTile('docs', 'Écrire', 'Courriers, CV et documents .docx avec 33 polices', 'linear-gradient(135deg,#3b82f6,#4f46e5)', 'rgba(59,130,246,0.45)', '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/>')}
-      ${proTile('sheets', 'Tableur', 'Budget, tableaux .xlsx, formules et graphiques', 'linear-gradient(135deg,#10b981,#059669)', 'rgba(16,185,129,0.45)', '<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/>')}
-      ${proTile('slides', 'Diaporama', 'Créer et projeter vos présentations .pptx', 'linear-gradient(135deg,#f97316,#dc2626)', 'rgba(249,115,22,0.45)', '<rect x="2" y="4" width="20" height="13" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/><polyline points="7 12 10 9 13 11 17 7"/>')}
-      ${proTile('pdf', 'Éditeur PDF', 'Remplir, signer, parapher et modifier vos PDF', 'linear-gradient(135deg,#ef4444,#b91c1c)', 'rgba(239,68,68,0.45)', '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18l4-4-2-2-4 4v2h2z"/>')}
-      ${proTile('photos', 'Studio Photo', 'Calques, détourage 1 clic, filtres et modèles', 'linear-gradient(135deg,#8b5cf6,#7c3aed)', 'rgba(139,92,246,0.45)', '<rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>')}
-      ${proTile('media', 'Lecteur Vidéo', 'Films locaux, flux réseau, sous-titres et son 200 %', 'linear-gradient(135deg,#ec4899,#be185d)', 'rgba(236,72,153,0.45)', '<rect x="2" y="4" width="20" height="16" rx="2.5"/><polygon points="10 9 16 12 10 15 10 9" fill="currentColor" stroke="none"/>')}
-      ${proTile('videoeditor', 'Montage Vidéo', 'Timeline multipiste, découpe, titres, effets & export', 'linear-gradient(135deg,#f43f5e,#be123c)', 'rgba(244,63,94,0.45)', '<path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/><line x1="6" y1="5" x2="6" y2="19"/><line x1="11" y1="5" x2="11" y2="19"/>')}
-      ${proTile('music', 'Musique Hi-Fi', 'Égaliseur 10 bandes, crossfade et son puriste', 'linear-gradient(135deg,#a855f7,#6366f1)', 'rgba(168,85,247,0.45)', '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>')}
-      ${proTile('cloud', 'Mes Clouds', 'OneDrive, Google Drive, Dropbox et iCloud', 'linear-gradient(135deg,#06b6d4,#2563eb)', 'rgba(6,182,212,0.45)', '<path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/>')}
-      ${proTile('tvserver', 'Serveur TV', 'Partagez films & musiques sur votre Smart TV', 'linear-gradient(135deg,#14b8a6,#0f766e)', 'rgba(20,184,166,0.45)', '<rect x="2" y="7" width="20" height="15" rx="2"/><polyline points="17 2 12 7 7 2"/>')}
-      ${proTile('drop', 'Toolityy Drop', 'Envoyez photos & fichiers PC ↔ Téléphone par QR Code', 'linear-gradient(135deg,#06b6d4,#6366f1)', 'rgba(6,182,212,0.45)', '<rect x="7" y="2" width="10" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/><path d="M2 8a15 15 0 0 1 0 8"/><path d="M22 8a15 15 0 0 0 0 8"/>')}
-      ${proTile('toolbox', 'Boîte à outils', 'Coffre Windows Hello, Radar Disque, Broyeur & PC', 'linear-gradient(135deg,#334155,#0f172a)', 'rgba(51,65,85,0.45)', '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>')}
+    <div class="t-grid-5" style="margin-bottom:22px;">
+      ${proTile('mail', 'Messagerie', 'E-mails en direct, règles, brouillons & délégation', 'linear-gradient(135deg,#3b82f6,#1d4ed8)', 'rgba(37,99,235,0.28)', '<rect x="2" y="4" width="20" height="16" rx="2.5"/><polyline points="22 6 12 13 2 6"/>')}
+      ${proTile('calendar', 'Calendrier', 'Vos rendez-vous, anniversaires et rappels', 'linear-gradient(135deg,#fb7185,#e11d48)', 'rgba(244,63,94,0.28)', '<rect x="3" y="4" width="18" height="18" rx="2.5"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>')}
+      ${proTile('contacts', 'Contacts', 'Carnet d’adresses et import Google / iPhone', 'linear-gradient(135deg,#38bdf8,#0284c7)', 'rgba(14,165,233,0.28)', '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>')}
+      ${proTile('notes', 'Notes &amp; Tâches', 'Vos mémos et votre liste de choses à faire', 'linear-gradient(135deg,#fbbf24,#d97706)', 'rgba(245,158,11,0.28)', '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>')}
+      ${proTile('docs', 'Écrire', 'Courriers, CV et documents .docx', 'linear-gradient(135deg,#60a5fa,#4f46e5)', 'rgba(59,130,246,0.28)', '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/>')}
+      ${proTile('sheets', 'Tableur', 'Budget, tableaux .xlsx, formules et graphiques', 'linear-gradient(135deg,#34d399,#059669)', 'rgba(16,185,129,0.28)', '<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/>')}
+      ${proTile('slides', 'Diaporama', 'Créer et projeter vos présentations .pptx', 'linear-gradient(135deg,#fb923c,#ea580c)', 'rgba(249,115,22,0.28)', '<rect x="2" y="4" width="20" height="13" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/><polyline points="7 12 10 9 13 11 17 7"/>')}
+      ${proTile('pdf', 'Éditeur PDF', 'Remplir, signer, biffer et modifier vos PDF', 'linear-gradient(135deg,#f87171,#dc2626)', 'rgba(239,68,68,0.28)', '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18l4-4-2-2-4 4v2h2z"/>')}
+      ${proTile('photos', 'Studio Photo', 'Calques, détourage 1 clic et retouche avancée', 'linear-gradient(135deg,#a78bfa,#7c3aed)', 'rgba(139,92,246,0.28)', '<rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>')}
+      ${proTile('media', 'Lecteur Vidéo', 'Films locaux, flux réseau, sous-titres et son 200 %', 'linear-gradient(135deg,#f472b6,#db2777)', 'rgba(236,72,153,0.28)', '<rect x="2" y="4" width="20" height="16" rx="2.5"/><polygon points="10 9 16 12 10 15 10 9" fill="currentColor" stroke="none"/>')}
+      ${proTile('videoeditor', 'Montage Vidéo', 'Timeline multipiste, découpe, titres & export', 'linear-gradient(135deg,#fb7185,#be123c)', 'rgba(244,63,94,0.28)', '<path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/><line x1="6" y1="5" x2="6" y2="19"/><line x1="11" y1="5" x2="11" y2="19"/>')}
+      ${proTile('music', 'Musique Hi-Fi', 'Égaliseur 10 bandes, crossfade et audio haute fidélité', 'linear-gradient(135deg,#c084fc,#6366f1)', 'rgba(168,85,247,0.28)', '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>')}
+      ${proTile('cloud', 'Mes Clouds', 'OneDrive, Google Drive, Dropbox et iCloud', 'linear-gradient(135deg,#22d3ee,#2563eb)', 'rgba(6,182,212,0.28)', '<path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/>')}
+      ${proTile('tvserver', 'Serveur TV', 'Partagez films & musiques sur votre Smart TV', 'linear-gradient(135deg,#2dd4bf,#0d9488)', 'rgba(20,184,166,0.28)', '<rect x="2" y="7" width="20" height="15" rx="2"/><polyline points="17 2 12 7 7 2"/>')}
+      ${proTile('drop', 'Toolityy Drop', 'Transfert PC ↔ Téléphone instantané par QR Code', 'linear-gradient(135deg,#38bdf8,#6366f1)', 'rgba(6,182,212,0.28)', '<rect x="7" y="2" width="10" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/><path d="M2 8a15 15 0 0 1 0 8"/><path d="M22 8a15 15 0 0 0 0 8"/>')}
+      ${proTile('toolbox', 'Boîte à outils', 'Coffre-fort, Radar Disque, Broyeur & utilitaires PC', 'linear-gradient(135deg,#475569,#1e293b)', 'rgba(51,65,85,0.25)', '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>')}
     </div>
 
     <div class="t-grid-2">
       <div class="t-card">
-        <div class="t-between" style="margin-bottom:10px;"><h3 style="margin:0;font-size:0.96rem;display:flex;align-items:center;gap:7px;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--t-accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg> Vos fichiers récents</h3><button type="button" class="t-btn t-btn-sm" id="hPick">Parcourir…</button></div>
-        ${!recents.length ? '<p class="t-muted">Vos documents, photos et vidéos récemment ouverts apparaîtront ici pour les retrouver en un clic.</p>' : recents.slice(0, 7).map((r) => `
-          <div class="t-between" style="padding:7px 10px;border-radius:8px;background:var(--t-surface-2);border:1px solid var(--t-border);margin-bottom:6px;">
-            <div style="min-width:0;overflow:hidden;"><div style="font-weight:600;font-size:0.85rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(r.name)}</div></div>
+        <div class="t-between" style="margin-bottom:12px;">
+          <h3 style="margin:0;font-size:0.95rem;font-weight:700;display:flex;align-items:center;gap:8px;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--t-accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg> Fichiers récents</h3>
+          <button type="button" class="t-btn t-btn-sm" id="hPick">Parcourir…</button>
+        </div>
+        ${!recents.length ? '<p class="t-muted" style="margin:8px 0 4px;">Vos documents, photos et vidéos ouverts apparaîtront ici.</p>' : `<div class="t-recent-list">${recents.slice(0, 6).map((r) => `
+          <div class="t-recent-row">
+            <span class="t-recent-name" title="${esc(r.path)}">${esc(r.name)}</span>
             <button type="button" class="t-btn t-btn-sm" data-rec="${esc(r.path)}">Ouvrir</button>
           </div>
-        `).join('')}
+        `).join('')}</div>`}
       </div>
       <div class="t-card">
-        <h3 style="margin:0 0 10px;font-size:0.96rem;">📌 Votre journée</h3>
-        <div style="display:flex;flex-direction:column;gap:9px;font-size:0.86rem;">
-          <div style="padding:10px 12px;border-radius:9px;background:var(--t-surface-2);border:1px solid var(--t-border);"><strong>📅 Rendez-vous aujourd’hui :</strong> ${todayEvs.length ? todayEvs.map((e) => `${esc(e.time)} ${esc(e.title)}`).join(' • ') : 'Rien de prévu aujourd’hui.'}</div>
-          <div style="padding:10px 12px;border-radius:9px;background:var(--t-surface-2);border:1px solid var(--t-border);"><strong>✅ Tâches à faire :</strong> ${openTasks.length} tâche(s) en cours</div>
-          <div style="padding:10px 12px;border-radius:9px;background:var(--t-surface-2);border:1px solid var(--t-border);">
-            <div class="t-between"><strong>🖥️ Mémoire de l’ordinateur</strong><span>${mon.memPct} % utilisée</span></div>
-            <div class="t-bar" style="margin-top:5px;"><div style="width:${mon.memPct}%;"></div></div>
+        <h3 style="margin:0 0 12px;font-size:0.95rem;font-weight:700;">Aperçu du jour</h3>
+        <div style="display:flex;flex-direction:column;gap:8px;font-size:0.85rem;">
+          <div class="t-home-stat-row"><span class="t-home-stat-k">Agenda</span><span class="t-home-stat-v">${todayEvs.length ? todayEvs.map((e) => `${esc(e.time)} ${esc(e.title)}`).join(' • ') : 'Aucun rendez-vous aujourd’hui'}</span></div>
+          <div class="t-home-stat-row"><span class="t-home-stat-k">Tâches</span><span class="t-home-stat-v">${openTasks.length} en cours</span></div>
+          <div class="t-home-stat-row" style="flex-direction:column;align-items:stretch;gap:6px;">
+            <div class="t-between"><span class="t-home-stat-k">Mémoire système</span><span class="t-home-stat-v">${mon.memPct} %</span></div>
+            <div class="t-bar"><div style="width:${mon.memPct}%;"></div></div>
           </div>
         </div>
       </div>
@@ -892,7 +901,7 @@ async function pickAndImportSignature(): Promise<{ text: string; html: string } 
 }
 
 async function refreshMail(reloadFolders = false) {
-  mailState.accounts = await rustApi.mailGetAccounts();
+  mailState.accounts = await rustApi.mailGetAccounts().catch(() => []);
   if (!mailState.accounts.length) {
     mailState.activeAccountId = '';
     mailState.folders = [];
@@ -1004,20 +1013,51 @@ function renderMailView() {
     bills: { label: 'Factures', color: '#d97706', dot: '🟡' }
   };
 
-  const filtered = mailState.messages.filter((m) => {
-    const catKey = `${mailState.activeAccountId}:${m.uid}`;
-    if (mailState.filter === 'unread' && m.seen) return false;
-    if (mailState.filter === 'flagged' && !m.flagged) return false;
-    if (mailState.filter === 'att' && !(m.attachments && m.attachments.length)) return false;
-    if (mailState.filter.startsWith('cat:') && categoriesMap[catKey] !== mailState.filter.slice(4)) return false;
-    if (mailState.search && !`${m.from} ${m.subject} ${m.snippet || ''}`.toLowerCase().includes(mailState.search.toLowerCase())) return false;
-    return true;
-  }).sort((a, b) => {
-    if (sortBy === 'date_asc') return new Date(a.date).getTime() - new Date(b.date).getTime();
-    if (sortBy === 'from') return (a.from || '').localeCompare(b.from || '');
-    if (sortBy === 'subject') return (a.subject || '').localeCompare(b.subject || '');
-    return new Date(b.date).getTime() - new Date(a.date).getTime();
-  });
+  const extractSenderDisplay = (fromRaw: string) => {
+    const raw = (fromRaw || '(Inconnu)').trim();
+    const m = raw.match(/^"?([^"<]+?)"?\s*<[^>]+>$/);
+    return (m ? m[1] : raw.replace(/^<|>$/g, '')).trim() || raw;
+  };
+  const senderInitials = (fromRaw: string) => {
+    const clean = extractSenderDisplay(fromRaw).replace(/[^\p{L}\p{N}\s]/gu, ' ').trim();
+    const parts = clean.split(/\s+/).filter(Boolean);
+    if (!parts.length) return '?';
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  };
+  const formatMailShortDate = (iso: string) => {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const now = new Date();
+    if (d.toDateString() === now.toDateString()) {
+      return d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    }
+    if (d.getFullYear() === now.getFullYear()) {
+      return d.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' });
+    }
+    return d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit' });
+  };
+
+  const getFilteredMessages = () => {
+    const q = (mailState.search || '').trim().toLowerCase();
+    return mailState.messages.filter((m) => {
+      const mAcc = m.accountId || mailState.activeAccountId;
+      const catKey = `${mAcc}:${m.uid}`;
+      if (mailState.filter === 'unread' && m.seen) return false;
+      if (mailState.filter === 'flagged' && !m.flagged) return false;
+      if (mailState.filter === 'att' && !m.hasAttachments && !(m.attachments && m.attachments.length)) return false;
+      if (mailState.filter.startsWith('cat:') && categoriesMap[catKey] !== mailState.filter.slice(4)) return false;
+      if (q && !`${m.from} ${m.subject} ${m.snippet || ''}`.toLowerCase().includes(q)) return false;
+      return true;
+    }).sort((a, b) => {
+      if (sortBy === 'date_asc') return new Date(a.date).getTime() - new Date(b.date).getTime();
+      if (sortBy === 'from') return extractSenderDisplay(a.from).localeCompare(extractSenderDisplay(b.from));
+      if (sortBy === 'subject') return (a.subject || '').localeCompare(b.subject || '');
+      return new Date(b.date).getTime() - new Date(a.date).getTime();
+    });
+  };
+
+  const filtered = getFilteredMessages();
   const msg = mailState.selectedMsg;
   const msgAccountId = msg?.accountId || (mailState.activeAccountId === '__ALL__' ? (mailState.accounts[0]?.id || '') : mailState.activeAccountId);
   const msgCat = msg ? categoriesMap[`${msgAccountId}:${msg.uid}`] || '' : '';
@@ -1048,7 +1088,7 @@ function renderMailView() {
         return '<span style="color:#64748b;font-size:12px;">[Image distante masquée]</span>';
       });
     }
-    const srcdoc = `<!DOCTYPE html><html><head><meta charset="UTF-8"><base target="_blank"><style>html,body{margin:0;padding:14px 16px;background:#ffffff;color:#1f2937;font-family:Arial,Helvetica,Segoe UI,sans-serif;font-size:${fsize};line-height:1.55;word-wrap:break-word;}img{max-width:100%;height:auto;}table{max-width:100%;}a{color:#1a73e8;text-decoration:underline;}blockquote{margin:8px 0 8px 12px;padding-left:12px;border-left:2px solid #cbd5e1;color:#475569;}</style></head><body>${cleanHtml}</body></html>`;
+    const srcdoc = `<!DOCTYPE html><html><head><meta charset="UTF-8"><base target="_blank"><style>html,body{margin:0;padding:18px 22px;background:#ffffff;color:#1f2937;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:${fsize};line-height:1.6;word-wrap:break-word;}img{max-width:100%;height:auto;}table{max-width:100%;}a{color:#2563eb;text-decoration:underline;}blockquote{margin:10px 0 10px 12px;padding-left:12px;border-left:2px solid #cbd5e1;color:#475569;}</style></head><body>${cleanHtml}</body></html>`;
     return { srcdoc, blockedCount, msgKey };
   };
 
@@ -1072,192 +1112,222 @@ function renderMailView() {
     f.specialUse === '\\Archive' ? '📦' :
     f.specialUse === '\\Trash' ? '🗑' : '📁';
   const favFolders = orderedFolders.filter((f) => favPaths.includes(f.path));
+  const activeFolderName = orderedFolders.find((f) => f.path === mailState.activeFolder)?.name || 'Boîte de réception';
+
+  const buildListItemsHtml = (list: MailMessage[]) => {
+    if (!list.length) {
+      return `<div class="mail-empty-list">${mailState.loading ? 'Synchronisation des messages…' : 'Aucun message dans cette vue.'}</div>`;
+    }
+    const itemsHtml = list.map((m) => {
+      const mAcc = m.accountId || mailState.activeAccountId;
+      const cKey = categoriesMap[`${mAcc}:${m.uid}`];
+      const cBadge = cKey && CAT_DEFS[cKey] ? `<span class="mail-cat-tag" style="background:${CAT_DEFS[cKey].color}18;color:${CAT_DEFS[cKey].color};">${CAT_DEFS[cKey].label}</span>` : '';
+      const accTag = isUnifiedMode && m.accountEmail ? `<span class="mail-acc-tag">${esc(m.accountEmail.split('@')[0])}</span>` : '';
+      const isActive = msg?.uid === m.uid && (!msg?.accountId || !m.accountId || msg.accountId === m.accountId);
+      const hasAtt = m.hasAttachments || (m.attachments && m.attachments.length > 0);
+      return `
+        <div class="mail-item ${!m.seen ? 'unread' : ''} ${isActive ? 'active' : ''}" draggable="true" data-muid="${m.uid}" data-macc="${esc(mAcc)}">
+          <div class="mail-item-top">
+            <span class="mail-item-from">
+              ${!m.seen ? '<span class="mail-unread-dot" aria-hidden="true"></span>' : ''}
+              <span class="mail-sender-name">${esc(extractSenderDisplay(m.from))}</span>
+              ${m.flagged ? '<span title="Important">⭐</span>' : ''}
+              ${hasAtt ? '<span title="Contient une pièce jointe">📎</span>' : ''}
+            </span>
+            <span class="mail-item-date">${formatMailShortDate(m.date)}</span>
+          </div>
+          <div class="mail-item-subj">${esc(m.subject)}${accTag}${cBadge}</div>
+          ${m.snippet && density !== 'compact' ? `<div class="mail-item-snip">${esc(m.snippet)}</div>` : ''}
+        </div>
+      `;
+    }).join('');
+    const olderHtml = mailState.messages.length >= (mailPrefs.messageLimit || 40) ? `
+      <div style="padding:10px;text-align:center;">
+        <button type="button" class="t-btn t-btn-sm" id="mLoadOlderBtn" style="width:100%;">Charger les messages plus anciens (+40)</button>
+      </div>
+    ` : '';
+    return itemsHtml + olderHtml;
+  };
 
   v.innerHTML = `
     <div class="mail-shell">
       <div class="mail-toolbar">
-        <button type="button" class="t-btn t-btn-primary" id="mComp">✏️ Nouveau message</button>
-        <button type="button" class="t-btn" id="mSync">${mailState.loading ? '⏳ Actualisation…' : '🔄 Actualiser'}</button>
-        ${getMailIntervalSec() > 0 && getMailIntervalSec() <= 15 ? '<span class="t365-local-pill" title="Vos e-mails s’actualisent automatiquement en direct toutes les 10 secondes">🟢 En direct</span>' : ''}
-        <select class="t-select" id="mAccSel" style="max-width:220px;">
-          ${mailState.accounts.length >= 2 ? `<option value="__ALL__" ${mailState.activeAccountId === '__ALL__' ? 'selected' : ''}>🌐 Toutes mes boîtes (${mailState.accounts.length})</option>` : ''}
-          ${mailState.accounts.map((a) => `<option value="${esc(a.id)}" ${mailState.activeAccountId === a.id ? 'selected' : ''}>✉️ ${esc(formatAccountLabel(a))}</option>`).join('')}
+        <button type="button" class="t-btn t-btn-primary" id="mComp">✏️ Nouveau</button>
+        <button type="button" class="t-btn" id="mSync" title="Synchroniser les messages">${mailState.loading ? '⏳ Synchro…' : '↻ Actualiser'}</button>
+        <select class="t-select mail-acc-select" id="mAccSel" title="Changer de boîte mail">
+          ${mailState.accounts.length >= 2 ? `<option value="__ALL__" ${mailState.activeAccountId === '__ALL__' ? 'selected' : ''}>Toutes les boîtes (${mailState.accounts.length})</option>` : ''}
+          ${mailState.accounts.map((a) => `<option value="${esc(a.id)}" ${mailState.activeAccountId === a.id ? 'selected' : ''}>${esc(formatAccountLabel(a))}</option>`).join('')}
         </select>
-        ${activeAcc ? '<button type="button" class="t-btn t-btn-sm" id="mEditAcc" title="Modifier l’adresse, le mot de passe ou la signature">✏️ Compte</button>' : ''}
-        <button type="button" class="t-btn t-btn-sm" id="mAddAcc">+ Boîte</button>
-        <button type="button" class="t-btn t-btn-sm" id="mRulesBtn" title="Créer et exécuter des règles automatiques (déplacer, classer, marquer)">⚡ Règles (${(mailPrefs.rules || []).length})</button>
-        <button type="button" class="t-btn t-btn-sm" id="mDelegBtn" title="Boîtes déléguées, Envoyer en tant que, Absence du bureau">👥 Délégation</button>
-        <button type="button" class="t-btn t-btn-sm" id="mPrefsBtn">⚙️ Paramètres</button>
-        <button type="button" class="t-btn t-btn-sm" id="mEml">📩 .eml</button>
-        <input class="t-input" id="mSearch" value="${esc(mailState.search)}" placeholder="Rechercher un message…" style="max-width:185px;margin-left:auto;padding:6px 10px;" />
-      </div>
-
-      <div class="mail-viewbar">
-        <span class="t-muted" style="font-size:0.74rem;font-weight:700;">AFFICHAGE :</span>
-        <select class="t-select" id="mPaneSel" style="width:auto;padding:3px 8px;font-size:0.76rem;" title="Position du volet de lecture">
-          <option value="right" ${readingPane === 'right' ? 'selected' : ''}>◫ Volet à droite</option>
-          <option value="bottom" ${readingPane === 'bottom' ? 'selected' : ''}>⬓ Volet en bas</option>
-          <option value="off" ${readingPane === 'off' ? 'selected' : ''}>☰ Liste seule</option>
-        </select>
-        <select class="t-select" id="mDensSel" style="width:auto;padding:3px 8px;font-size:0.76rem;" title="Densité de la liste">
-          <option value="compact" ${density === 'compact' ? 'selected' : ''}>Compacte</option>
-          <option value="normal" ${density === 'normal' ? 'selected' : ''}>Normale</option>
-          <option value="comfortable" ${density === 'comfortable' ? 'selected' : ''}>Confortable</option>
-        </select>
-        <select class="t-select" id="mSortSel" style="width:auto;padding:3px 8px;font-size:0.76rem;" title="Trier les messages">
-          <option value="date_desc" ${sortBy === 'date_desc' ? 'selected' : ''}>📅 Plus récents</option>
-          <option value="date_asc" ${sortBy === 'date_asc' ? 'selected' : ''}>📅 Plus anciens</option>
-          <option value="from" ${sortBy === 'from' ? 'selected' : ''}>👤 Expéditeur (A→Z)</option>
-          <option value="subject" ${sortBy === 'subject' ? 'selected' : ''}>🔤 Objet (A→Z)</option>
-        </select>
-        ${mailPrefs.outOfOffice?.enabled ? `<span class="t365-local-pill" style="background:rgba(217,119,6,0.16);color:#d97706;border-color:rgba(217,119,6,0.35);">✈️ Absence du bureau active</span>` : ''}
-        <span class="t-muted" style="margin-left:auto;font-size:0.74rem;">${filtered.length} message(s)</span>
+        ${activeAcc ? '<button type="button" class="t-btn t-btn-sm mail-ghost-btn" id="mEditAcc" title="Modifier ce compte mail">Compte</button>' : ''}
+        <button type="button" class="t-btn t-btn-sm mail-ghost-btn" id="mAddAcc" title="Ajouter une adresse e-mail">+ Boîte</button>
+        <div class="mail-search-wrap">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input class="mail-search-input" id="mSearch" value="${esc(mailState.search)}" placeholder="Rechercher…" />
+        </div>
+        <div class="t-row" style="gap:5px;">
+          ${getMailIntervalSec() > 0 && getMailIntervalSec() <= 15 ? '<span class="t365-local-pill" title="Actualisation en direct">● En direct</span>' : ''}
+          ${mailPrefs.outOfOffice?.enabled ? `<span class="t365-local-pill" style="background:rgba(217,119,6,0.12);color:#d97706;border-color:rgba(217,119,6,0.3);">Absence active</span>` : ''}
+          <button type="button" class="t-btn t-btn-sm mail-ghost-btn" id="mRulesBtn" title="Règles de tri automatique">⚡ Règles (${(mailPrefs.rules || []).length})</button>
+          <button type="button" class="t-btn t-btn-sm mail-ghost-btn" id="mDelegBtn" title="Boîtes déléguées et absence du bureau">Délégation</button>
+          <button type="button" class="t-btn t-btn-sm mail-ghost-btn" id="mEml" title="Ouvrir un fichier .eml">📩 .eml</button>
+          <button type="button" class="t-btn t-btn-sm mail-ghost-btn" id="mPrefsBtn" title="Paramètres de messagerie">⚙️</button>
+        </div>
       </div>
 
       ${mailState.lastError ? `
         <div class="t-err-banner">
           <div style="flex:1;">
-            <strong>⚠️ Connexion impossible :</strong> ${esc(mailState.lastError)}
+            <strong>Connexion impossible :</strong> ${esc(mailState.lastError)}
           </div>
           <div class="t-row">
-            ${activeAcc ? '<button type="button" class="t-btn t-btn-primary t-btn-sm" id="mFixPassBtn">🔑 Corriger le mot de passe</button>' : ''}
-            <button type="button" class="t-btn t-btn-sm" id="mRetryBtn">🔄 Réessayer</button>
+            ${activeAcc ? '<button type="button" class="t-btn t-btn-primary t-btn-sm" id="mFixPassBtn">Corriger le mot de passe</button>' : ''}
+            <button type="button" class="t-btn t-btn-sm" id="mRetryBtn">Réessayer</button>
           </div>
         </div>
       ` : ''}
 
       <div class="mail-panes mail-pane-${readingPane} mail-dens-${density}">
         <div class="mail-col-folders">
-          <div class="t-between" style="padding:4px 8px;">
-            <span style="font-size:0.7rem;font-weight:700;color:var(--t-muted);">COMPTES (${mailState.accounts.length})</span>
-            <button type="button" id="mSideAddAcc" title="Ajouter un autre compte Gmail, Outlook, Orange…" style="border:none;background:transparent;color:var(--t-accent);font-weight:700;cursor:pointer;font-size:0.82rem;padding:0 4px;">＋</button>
-          </div>
           ${mailState.accounts.length >= 2 ? `
-            <button type="button" class="mail-folder-btn ${mailState.activeAccountId === '__ALL__' ? 'active' : ''}" data-mswitch-acc="__ALL__">
-              <span>🌐 Toutes mes boîtes</span>
-            </button>
-          ` : ''}
-          ${mailState.accounts.map((a) => `
-            <div style="display:flex;align-items:center;gap:2px;">
-              <button type="button" class="mail-folder-btn ${a.id === mailState.activeAccountId ? 'active' : ''}" data-mswitch-acc="${esc(a.id)}" style="flex:1;min-width:0;" title="${esc(a.email)}">
-                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">✉️ ${esc(a.name || a.email)}</span>
-              </button>
-              <button type="button" data-medit-acc="${esc(a.id)}" title="Configurer ${esc(a.email)}" style="border:none;background:transparent;cursor:pointer;font-size:0.72rem;opacity:0.55;padding:2px 4px;">⚙️</button>
+            <div class="mail-side-head">
+              <span>COMPTES</span>
+              <button type="button" id="mSideAddAcc" title="Ajouter un compte">＋</button>
             </div>
-          `).join('')}
-          <button type="button" class="mail-folder-btn" id="mSideAddAccBtn" style="color:var(--t-accent);font-weight:600;margin-bottom:6px;">+ Ajouter un compte (Gmail…)</button>
+            <button type="button" class="mail-folder-btn ${mailState.activeAccountId === '__ALL__' ? 'active' : ''}" data-mswitch-acc="__ALL__">
+              <span>Toutes les boîtes</span>
+            </button>
+            ${mailState.accounts.map((a) => `
+              <div class="mail-acc-row">
+                <button type="button" class="mail-folder-btn ${a.id === mailState.activeAccountId ? 'active' : ''}" data-mswitch-acc="${esc(a.id)}" style="flex:1;min-width:0;" title="${esc(a.email)}">
+                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(a.name || a.email)}</span>
+                </button>
+                <button type="button" class="mail-mini-icon-btn" data-medit-acc="${esc(a.id)}" title="Configurer ${esc(a.email)}">⚙</button>
+              </div>
+            `).join('')}
+          ` : ''}
 
           ${favFolders.length ? `
-            <div style="font-size:0.7rem;font-weight:700;color:var(--t-muted);padding:4px 8px;">⭐ FAVORIS</div>
+            <div class="mail-side-head"><span>FAVORIS</span></div>
             ${favFolders.map((f) => `
               <button type="button" class="mail-folder-btn ${f.path === mailState.activeFolder ? 'active' : ''}" data-mf="${esc(f.path)}">
                 <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${folderIcon(f)} ${esc(f.name)}</span>
               </button>
             `).join('')}
           ` : ''}
-          <div class="t-between" style="padding:6px 8px 4px;">
-            <span style="font-size:0.7rem;font-weight:700;color:var(--t-muted);" title="Glissez un dossier pour changer son ordre, ou glissez un e-mail dessus pour le déplacer">DOSSIERS ⇅</span>
-            <button type="button" id="mNewFolderBtn" title="Créer un nouveau dossier" style="border:none;background:transparent;color:var(--t-accent);font-weight:700;cursor:pointer;font-size:0.82rem;padding:0 4px;">＋</button>
+
+          <div class="mail-side-head">
+            <span title="Glissez un message sur un dossier pour le déplacer">DOSSIERS</span>
+            <button type="button" id="mNewFolderBtn" title="Créer un nouveau dossier">＋</button>
           </div>
           ${orderedFolders.map((f) => {
             const depth = f.specialUse ? 0 : Math.min(3, (f.name.match(/\//g) || []).length);
             const shortLabel = depth > 0 ? f.name.split('/').pop() || f.name : f.name;
             const isFav = favPaths.includes(f.path);
             return `
-              <div class="mail-folder-row" draggable="true" data-mf-drag="${esc(f.path)}" style="display:flex;align-items:center;gap:2px;padding-left:${depth * 12}px;">
-                <button type="button" class="mail-folder-btn ${f.path === mailState.activeFolder ? 'active' : ''}" data-mf="${esc(f.path)}" style="flex:1;min-width:0;" title="${esc(f.name)} — glissez pour réordonner ou déposez un e-mail ici">
+              <div class="mail-folder-row" draggable="true" data-mf-drag="${esc(f.path)}" style="padding-left:${depth * 10}px;">
+                <button type="button" class="mail-folder-btn ${f.path === mailState.activeFolder ? 'active' : ''}" data-mf="${esc(f.path)}" style="flex:1;min-width:0;" title="${esc(f.name)}">
                   <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${folderIcon(f)} ${esc(shortLabel)}</span>
                 </button>
-                <button type="button" data-mfav="${esc(f.path)}" title="${isFav ? 'Retirer des Favoris' : 'Épingler en Favori'}" style="border:none;background:transparent;cursor:pointer;font-size:0.72rem;opacity:${isFav ? '1' : '0.35'};padding:2px 4px;">${isFav ? '⭐' : '☆'}</button>
+                <button type="button" class="mail-mini-icon-btn ${isFav ? 'is-fav' : ''}" data-mfav="${esc(f.path)}" title="${isFav ? 'Retirer des Favoris' : 'Épingler en Favori'}">${isFav ? '★' : '☆'}</button>
               </div>
             `;
           }).join('')}
-          <div style="font-size:0.7rem;font-weight:700;color:var(--t-muted);padding:12px 8px 4px;">BROUILLONS &amp; ENVOIS</div>
-          <button type="button" class="mail-folder-btn" id="mOpenDraftsBtn">📝 Brouillons locaux (${mailDrafts.length})</button>
-          <button type="button" class="mail-folder-btn" id="mOpenOutboxBtn" style="${mailOutbox.length ? 'color:#d97706;font-weight:700;' : ''}">📤 Boîte d’envoi (${mailOutbox.length})</button>
 
-          <div style="font-size:0.7rem;font-weight:700;color:var(--t-muted);padding:12px 8px 4px;">FILTRES</div>
-          <button type="button" class="mail-folder-btn ${mailState.filter === 'all' ? 'active' : ''}" data-mflt="all">📋 Tous les messages</button>
-          <button type="button" class="mail-folder-btn ${mailState.filter === 'unread' ? 'active' : ''}" data-mflt="unread">🔵 Non lus</button>
-          <button type="button" class="mail-folder-btn ${mailState.filter === 'flagged' ? 'active' : ''}" data-mflt="flagged">⭐ Importants</button>
-          <button type="button" class="mail-folder-btn ${mailState.filter === 'att' ? 'active' : ''}" data-mflt="att">📎 Avec pièces jointes</button>
+          <div class="mail-side-head"><span>LOCAL</span></div>
+          <button type="button" class="mail-folder-btn" id="mOpenDraftsBtn"><span>📝 Brouillons locaux</span>${mailDrafts.length ? `<span class="mail-side-count">${mailDrafts.length}</span>` : ''}</button>
+          <button type="button" class="mail-folder-btn" id="mOpenOutboxBtn" style="${mailOutbox.length ? 'color:var(--t-warn);font-weight:700;' : ''}"><span>📤 Boîte d’envoi</span>${mailOutbox.length ? `<span class="mail-side-count">${mailOutbox.length}</span>` : ''}</button>
 
-          <div style="font-size:0.7rem;font-weight:700;color:var(--t-muted);padding:12px 8px 4px;">CATÉGORIES</div>
-          ${Object.entries(CAT_DEFS).map(([k, c]) => `<button type="button" class="mail-folder-btn ${mailState.filter === 'cat:' + k ? 'active' : ''}" data-mflt="cat:${k}">${c.dot} ${c.label}</button>`).join('')}
+          <div class="mail-side-head"><span>CATÉGORIES</span></div>
+          ${Object.entries(CAT_DEFS).map(([k, c]) => `<button type="button" class="mail-folder-btn ${mailState.filter === 'cat:' + k ? 'active' : ''}" data-mflt="cat:${k}"><span style="display:inline-flex;align-items:center;gap:7px;"><span style="width:8px;height:8px;border-radius:99px;background:${c.color};display:inline-block;"></span>${c.label}</span></button>`).join('')}
 
-          <div style="font-size:0.7rem;font-weight:700;color:var(--t-muted);padding:12px 8px 4px;">BOÎTES DÉLÉGUÉES</div>
-          ${delegatesList.length
-            ? delegatesList.map((d) => `<button type="button" class="mail-folder-btn" data-mdeleg-send="${esc(d.id)}" title="${esc(d.email)} (${d.permission === 'send_as' ? 'Envoyer en tant que' : d.permission === 'send_on_behalf' ? 'De la part de' : 'Lecture seule'})">👥 ${esc(d.name || d.email)}</button>`).join('')
-            : `<div class="t-muted" style="font-size:0.72rem;padding:4px 8px;">Aucune boîte déléguée</div>`
-          }
-          <button type="button" class="mail-folder-btn" id="mSideDelegBtn" style="color:var(--t-accent);font-weight:600;">+ Gérer la délégation</button>
+          ${delegatesList.length ? `
+            <div class="mail-side-head"><span>DÉLÉGATION</span></div>
+            ${delegatesList.map((d) => `<button type="button" class="mail-folder-btn" data-mdeleg-send="${esc(d.id)}" title="${esc(d.email)}">👥 ${esc(d.name || d.email)}</button>`).join('')}
+          ` : ''}
         </div>
 
         <div class="mail-col-list">
-          ${!filtered.length ? `<div style="padding:26px;text-align:center;" class="t-muted">${mailState.loading ? 'Chargement de vos messages…' : 'Aucun message à afficher.'}</div>` : filtered.map((m) => {
-            const cKey = categoriesMap[`${m.accountId || mailState.activeAccountId}:${m.uid}`];
-            const cBadge = cKey && CAT_DEFS[cKey] ? `<span style="font-size:0.68rem;padding:1px 6px;border-radius:99px;background:${CAT_DEFS[cKey].color}22;color:${CAT_DEFS[cKey].color};font-weight:700;margin-left:4px;">${CAT_DEFS[cKey].label}</span>` : '';
-            const accTag = isUnifiedMode && m.accountEmail ? `<span style="font-size:0.65rem;padding:1px 6px;border-radius:99px;background:rgba(37,99,235,0.12);color:var(--t-accent);font-weight:700;margin-left:4px;">${esc(m.accountEmail.split('@')[0])}</span>` : '';
-            return `
-              <div class="mail-item ${!m.seen ? 'unread' : ''} ${msg?.uid === m.uid && (!msg?.accountId || !m.accountId || msg.accountId === m.accountId) ? 'active' : ''}" draggable="true" data-muid="${m.uid}" data-macc="${esc(m.accountId || mailState.activeAccountId)}">
-                <div class="mail-item-top">
-                  <span class="mail-item-from">${m.flagged ? '⭐ ' : ''}${m.attachments?.length ? '📎 ' : ''}${esc(m.from)}</span>
-                  <span class="mail-item-date">${new Date(m.date).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' })}</span>
-                </div>
-                <div class="mail-item-subj">${esc(m.subject)}${accTag}${cBadge}</div>
-                ${m.snippet && density !== 'compact' ? `<div class="mail-item-snip">${esc(m.snippet)}</div>` : ''}
-              </div>
-            `;
-          }).join('')}
-          ${mailState.messages.length >= (mailPrefs.messageLimit || 40) ? `
-            <div style="padding:10px;text-align:center;">
-              <button type="button" class="t-btn t-btn-sm" id="mLoadOlderBtn" style="width:100%;">⬇️ Télécharger les anciens messages (+40)</button>
+          <div class="mail-list-head">
+            <div class="t-between" style="gap:8px;margin-bottom:6px;">
+              <strong style="font-size:0.86rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(activeFolderName)}</strong>
+              <span class="t-muted" id="mCountBadge" style="font-size:0.74rem;font-weight:600;">${filtered.length}</span>
             </div>
-          ` : ''}
+            <div class="mail-filter-pills">
+              <button type="button" class="mail-pill ${mailState.filter === 'all' ? 'active' : ''}" data-mflt="all">Tous</button>
+              <button type="button" class="mail-pill ${mailState.filter === 'unread' ? 'active' : ''}" data-mflt="unread">Non lus</button>
+              <button type="button" class="mail-pill ${mailState.filter === 'flagged' ? 'active' : ''}" data-mflt="flagged">⭐</button>
+              <button type="button" class="mail-pill ${mailState.filter === 'att' ? 'active' : ''}" data-mflt="att">📎</button>
+              <select class="t-select mail-compact-sel" id="mSortSel" title="Trier les messages" style="margin-left:auto;">
+                <option value="date_desc" ${sortBy === 'date_desc' ? 'selected' : ''}>Récents</option>
+                <option value="date_asc" ${sortBy === 'date_asc' ? 'selected' : ''}>Anciens</option>
+                <option value="from" ${sortBy === 'from' ? 'selected' : ''}>Expéditeur</option>
+                <option value="subject" ${sortBy === 'subject' ? 'selected' : ''}>Objet</option>
+              </select>
+              <select class="t-select mail-compact-sel" id="mDensSel" title="Densité d’affichage">
+                <option value="compact" ${density === 'compact' ? 'selected' : ''}>Compact</option>
+                <option value="normal" ${density === 'normal' ? 'selected' : ''}>Normal</option>
+                <option value="comfortable" ${density === 'comfortable' ? 'selected' : ''}>Aéré</option>
+              </select>
+              <select class="t-select mail-compact-sel" id="mPaneSel" title="Disposition">
+                <option value="right" ${readingPane === 'right' ? 'selected' : ''}>◫ Droite</option>
+                <option value="bottom" ${readingPane === 'bottom' ? 'selected' : ''}>⬓ Bas</option>
+                <option value="off" ${readingPane === 'off' ? 'selected' : ''}>☰ Liste</option>
+              </select>
+            </div>
+          </div>
+          <div class="mail-list-scroll" id="mListContainer">${buildListItemsHtml(filtered)}</div>
         </div>
 
         ${readingPane === 'off' ? '' : `
           <div class="mail-col-reader">
-            ${!msg ? '<div style="margin:auto;text-align:center;padding:30px;" class="t-muted"><div style="font-size:2.6rem;">✉️</div>Cliquez sur un message pour le lire.</div>' : `
+            ${!msg ? '<div class="mail-empty-reader"><div class="mail-empty-ic">✉️</div><strong>Sélectionnez un message</strong><span>Cliquez sur un e-mail dans la liste pour l’afficher ici.</span></div>' : `
               <div class="mail-reader-head">
-                <div class="t-between" style="margin-bottom:8px;gap:8px;flex-wrap:wrap;">
-                  <h2 style="margin:0;font-size:1.06rem;">${esc(msg.subject)}</h2>
-                  <div class="t-row" style="flex-wrap:wrap;">
-                    <button type="button" class="t-btn t-btn-sm" id="mRep">↩ Répondre</button>
-                    <button type="button" class="t-btn t-btn-sm" id="mRepAll">↩↩ À tous</button>
+                <div class="t-between" style="margin-bottom:12px;gap:10px;flex-wrap:wrap;">
+                  <h2 class="mail-reader-title">${esc(msg.subject)}</h2>
+                  <div class="t-row" style="gap:5px;flex-wrap:wrap;">
+                    <button type="button" class="t-btn t-btn-sm t-btn-primary" id="mRep">↩ Répondre</button>
+                    <button type="button" class="t-btn t-btn-sm" id="mRepAll">À tous</button>
                     <button type="button" class="t-btn t-btn-sm" id="mFwd">↪ Transférer</button>
-                    <button type="button" class="t-btn t-btn-sm" id="mToggleSeenBtn" title="Basculer Lu / Non lu (synchronisé IMAP)">${msg.seen ? '📩 Non lu' : '✓ Lu'}</button>
-                    <button type="button" class="t-btn t-btn-sm" id="mArchiveBtn" title="Archiver ce message en 1 clic">📦 Archiver</button>
-                    <select class="t-select" id="mMoveSel" style="width:auto;padding:3px 7px;font-size:0.75rem;" title="Déplacer ce message vers un dossier">
-                      <option value="">📁 Déplacer vers…</option>
+                    <button type="button" class="t-btn t-btn-sm" id="mArchiveBtn" title="Archiver ce message">📦</button>
+                    <button type="button" class="t-btn t-btn-sm" id="mToggleSeenBtn" title="Marquer Lu / Non lu">${msg.seen ? '📩' : '✓'}</button>
+                    <select class="t-select mail-compact-sel" id="mMoveSel" title="Déplacer vers un dossier">
+                      <option value="">Déplacer…</option>
                       ${orderedFolders.filter((f) => f.path !== mailState.activeFolder).map((f) => `<option value="${esc(f.path)}">${folderIcon(f)} ${esc(f.name)}</option>`).join('')}
                     </select>
-                    <select class="t-select" id="mCatSel" style="width:auto;padding:3px 7px;font-size:0.75rem;" title="Assigner une catégorie">
-                      <option value="">🏷️ Catégorie</option>
+                    <select class="t-select mail-compact-sel" id="mCatSel" title="Assigner une catégorie">
+                      <option value="">Catégorie</option>
                       ${Object.entries(CAT_DEFS).map(([k, c]) => `<option value="${k}" ${msgCat === k ? 'selected' : ''}>${c.dot} ${c.label}</option>`).join('')}
                     </select>
-                    <button type="button" class="t-btn t-btn-sm" id="mExpandReaderBtn" title="Ouvrir ce message en grande fenêtre">⛶ Ouvrir</button>
-                    <button type="button" class="t-btn t-btn-sm" id="mPrintBtn" title="Imprimer ce message">🖨️</button>
-                    <button type="button" class="t-btn t-btn-sm" id="mStar">${msg.flagged ? '⭐' : '☆'}</button>
-                    <button type="button" class="t-btn t-btn-sm t-btn-danger" id="mDel">🗑</button>
+                    <button type="button" class="t-btn t-btn-sm" id="mExpandReaderBtn" title="Ouvrir en grande fenêtre">⛶</button>
+                    <button type="button" class="t-btn t-btn-sm" id="mPrintBtn" title="Imprimer">🖨️</button>
+                    <button type="button" class="t-btn t-btn-sm" id="mStar" title="Important">${msg.flagged ? '⭐' : '☆'}</button>
+                    <button type="button" class="t-btn t-btn-sm t-btn-danger" id="mDel" title="Supprimer">🗑</button>
                   </div>
                 </div>
-                <div style="font-size:0.84rem;"><strong>De :</strong> ${esc(msg.from)} &nbsp;•&nbsp; <strong>À :</strong> ${esc(msg.to)}</div>
-                <div class="t-muted" style="font-size:0.78rem;">${new Date(msg.date).toLocaleString('fr-FR')}</div>
+                <div class="mail-sender-card">
+                  <div class="mail-avatar">${esc(senderInitials(msg.from))}</div>
+                  <div style="min-width:0;flex:1;">
+                    <div class="t-between" style="gap:8px;">
+                      <strong style="font-size:0.88rem;">${esc(msg.from)}</strong>
+                      <span class="t-muted" style="font-size:0.76rem;white-space:nowrap;">${new Date(msg.date).toLocaleString('fr-FR')}</span>
+                    </div>
+                    <div class="t-muted" style="font-size:0.78rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">À : ${esc(msg.to)}${msg.cc ? ` • Cc : ${esc(msg.cc)}` : ''}</div>
+                  </div>
+                </div>
                 ${msgSafety ? renderSafetyBadge(msgSafety) : ''}
                 ${msg.attachments?.length ? `
-                  <div class="t-row" style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--t-border);flex-wrap:wrap;align-items:center;">
+                  <div class="t-row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--t-border);flex-wrap:wrap;align-items:center;">
                     <span style="font-size:0.75rem;font-weight:700;color:var(--t-muted);">📎 ${msg.attachments.length} pièce(s) jointe(s) :</span>
                     ${msg.attachments.map((a, i) => {
                       const dangerous = /\.(exe|bat|cmd|msi|ps1|vbs|js|scr|hta|com|jar|pif)$/i.test(a.filename || '');
                       return `<button type="button" class="t-btn t-btn-sm ${dangerous ? 't-btn-danger' : ''}" data-matt="${i}" title="${dangerous ? '⚠️ Attention : fichier exécutable potentiellement dangereux !' : 'Enregistrer la pièce jointe'}">${dangerous ? '⚠️ ' : '📄 '}${esc(a.filename)} (${fmtBytes(a.size)})</button>`;
                     }).join('')}
-                    ${msg.attachments.length > 1 ? `<button type="button" class="t-btn t-btn-primary t-btn-sm" id="mSaveAllAtt">💾 Tout enregistrer</button>` : ''}
+                    ${msg.attachments.length > 1 ? `<button type="button" class="t-btn t-btn-primary t-btn-sm" id="mSaveAllAtt">Tout enregistrer</button>` : ''}
                   </div>
                 ` : ''}
-                <div id="mRemoteImgBar" style="display:none;margin-top:8px;padding:6px 10px;border-radius:8px;background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.35);font-size:0.76rem;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                  <span>🛡️ Images distantes bloquées par sécurité pour protéger votre vie privée.</span>
-                  <button type="button" class="t-btn t-btn-sm" id="mShowRemoteImgs">🖼️ Afficher les images</button>
+                <div id="mRemoteImgBar" style="display:none;margin-top:10px;padding:7px 11px;border-radius:8px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.3);font-size:0.76rem;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <span>🛡️ Images distantes bloquées pour protéger votre confidentialité.</span>
+                  <button type="button" class="t-btn t-btn-sm" id="mShowRemoteImgs">Afficher les images</button>
                 </div>
               </div>
               <iframe class="mail-reader-iframe" id="mFrame" sandbox=""></iframe>
@@ -1309,7 +1379,7 @@ function renderMailView() {
         ${blockedCount > 0 ? `
           <div id="mrRemoteImgBar" style="display:flex;padding:6px 10px;border-radius:8px;background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.35);font-size:0.76rem;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
             <span>🛡️ Images distantes bloquées par sécurité.</span>
-            <button type="button" class="t-btn t-btn-sm" id="mrShowImgs">🖼️ Afficher les images</button>
+            <button type="button" class="t-btn t-btn-sm" id="mrShowImgs">Afficher les images</button>
           </div>
         ` : ''}
         <iframe id="mrFrame" sandbox="" style="flex:1;width:100%;border:1px solid var(--t-border);border-radius:10px;background:#ffffff;"></iframe>
@@ -1351,11 +1421,60 @@ function renderMailView() {
     }));
   };
 
+  const openMailByUid = async (uid: number, accountIdHint: string, forceModal: boolean) => {
+    const sum = mailState.messages.find((m) => m.uid === uid && (!accountIdHint || !m.accountId || m.accountId === accountIdHint));
+    const accId = accountIdHint || sum?.accountId || msgAccountId;
+    const folderPath = sum?.folder || mailState.activeFolder;
+    const readerEl = v.querySelector('.mail-col-reader');
+    if (readerEl && !forceModal) {
+      readerEl.innerHTML = '<div class="mail-empty-reader"><div style="font-size:2rem;margin-bottom:8px;">⏳</div><strong>Ouverture du message…</strong></div>';
+    }
+    try {
+      const loaded = await rustApi.mailFetchBody(accId, folderPath, uid);
+      if (sum) sum.seen = true;
+      const unread = mailState.messages.filter((m) => !m.seen).length;
+      const badge = document.getElementById('navMailBadge');
+      if (badge) {
+        badge.textContent = String(unread);
+        badge.style.display = unread > 0 ? 'inline-block' : 'none';
+      }
+      loaded.accountId = accId;
+      loaded.accountEmail = sum?.accountEmail || mailState.accounts.find((a) => a.id === accId)?.email || '';
+      mailState.selectedMsg = loaded;
+      renderMailView();
+      if (forceModal || readingPane === 'off') {
+        openMailReaderModal(loaded);
+      }
+    } catch (e) {
+      renderMailView();
+      showToast('Impossible de charger ce message : ' + String(e));
+    }
+  };
+
+  const bindListHandlers = () => {
+    v.querySelectorAll<HTMLElement>('[data-muid]').forEach((el) => {
+      const uid = Number(el.dataset.muid);
+      const accHint = el.dataset.macc || '';
+      el.addEventListener('dragstart', (e) => {
+        e.dataTransfer?.setData('application/x-t365-uid', el.dataset.muid || '');
+        e.dataTransfer?.setData('application/x-t365-acc', accHint);
+      });
+      el.addEventListener('click', () => openMailByUid(uid, accHint, false));
+      el.addEventListener('dblclick', () => openMailByUid(uid, accHint, true));
+    });
+    v.querySelector('#mLoadOlderBtn')?.addEventListener('click', async () => {
+      mailPrefs.messageLimit = Math.min(400, (mailPrefs.messageLimit || 40) + 40);
+      await rustApi.storeSet('mail_prefs', mailPrefs);
+      showToast(`Chargement des ${mailPrefs.messageLimit} derniers messages…`);
+      refreshMail(false);
+    });
+  };
+  bindListHandlers();
+
   v.querySelector('#mExpandReaderBtn')?.addEventListener('click', () => {
     if (msg) openMailReaderModal(msg);
   });
   v.querySelector('#mSideAddAcc')?.addEventListener('click', () => openAccountModal());
-  v.querySelector('#mSideAddAccBtn')?.addEventListener('click', () => openAccountModal());
   v.querySelectorAll<HTMLButtonElement>('[data-mswitch-acc]').forEach((b) => b.addEventListener('click', () => {
     const id = b.dataset.mswitchAcc || '';
     if (!id || id === mailState.activeAccountId) return;
@@ -1383,7 +1502,7 @@ function renderMailView() {
     if (!name || !name.trim()) return;
     try {
       await rustApi.mailCreateFolder(mailState.activeAccountId, name.trim());
-      showToast(`📁 Dossier « ${name.trim()} » créé !`);
+      showToast(`Dossier « ${name.trim()} » créé !`);
       mailState.folders = [];
       refreshMail(true);
     } catch (e) { showToast('Impossible de créer le dossier : ' + String(e)); }
@@ -1397,12 +1516,6 @@ function renderMailView() {
     await rustApi.storeSet('mail_prefs', mailPrefs);
     renderMailView();
   }));
-  // Drag & drop: reorder folders OR drop a message onto a folder to move it!
-  v.querySelectorAll<HTMLElement>('[data-muid]').forEach((el) => {
-    el.addEventListener('dragstart', (e) => {
-      e.dataTransfer?.setData('application/x-t365-uid', el.dataset.muid || '');
-    });
-  });
   v.querySelectorAll<HTMLElement>('[data-mf-drag]').forEach((row) => {
     row.addEventListener('dragstart', (e) => {
       e.dataTransfer?.setData('application/x-t365-folder', row.dataset.mfDrag || '');
@@ -1418,13 +1531,14 @@ function renderMailView() {
       row.style.outline = '';
       const targetPath = row.dataset.mfDrag || '';
       const droppedUid = Number(e.dataTransfer?.getData('application/x-t365-uid') || 0);
+      const droppedAcc = e.dataTransfer?.getData('application/x-t365-acc') || mailState.activeAccountId;
       const droppedFolder = e.dataTransfer?.getData('application/x-t365-folder') || '';
       if (droppedUid > 0 && targetPath && targetPath !== mailState.activeFolder) {
         try {
-          await rustApi.mailMove(mailState.activeAccountId, mailState.activeFolder, targetPath, droppedUid);
-          mailState.messages = mailState.messages.filter((m) => m.uid !== droppedUid);
+          await rustApi.mailMove(droppedAcc, mailState.activeFolder, targetPath, droppedUid);
+          mailState.messages = mailState.messages.filter((m) => !(m.uid === droppedUid && (m.accountId || droppedAcc) === droppedAcc));
           if (mailState.selectedMsg?.uid === droppedUid) mailState.selectedMsg = null;
-          showToast(`📁 Message déplacé vers ${orderedFolders.find((f) => f.path === targetPath)?.name || targetPath}`);
+          showToast(`Message déplacé vers ${orderedFolders.find((f) => f.path === targetPath)?.name || targetPath}`);
           renderMailView();
         } catch (err) { showToast('Erreur de déplacement : ' + String(err)); }
       } else if (droppedFolder && targetPath && droppedFolder !== targetPath) {
@@ -1438,7 +1552,6 @@ function renderMailView() {
       }
     });
   });
-  v.querySelector('#mSideDelegBtn')?.addEventListener('click', () => openDelegationModal());
   v.querySelector('#mPrefsBtn')?.addEventListener('click', () => openMailSettingsModal());
   v.querySelector('#mPaneSel')?.addEventListener('change', async (e) => {
     mailPrefs.readingPane = (e.target as HTMLSelectElement).value as any;
@@ -1476,38 +1589,19 @@ function renderMailView() {
   });
   v.querySelector('#mSearch')?.addEventListener('input', (e) => {
     mailState.search = (e.target as HTMLInputElement).value;
-    renderMailView();
-    const inp = document.getElementById('mSearch') as HTMLInputElement | null;
-    if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+    const nextList = getFilteredMessages();
+    const listBox = v.querySelector('#mListContainer') as HTMLElement | null;
+    const countBadge = v.querySelector('#mCountBadge') as HTMLElement | null;
+    if (listBox) {
+      listBox.innerHTML = buildListItemsHtml(nextList);
+      bindListHandlers();
+    }
+    if (countBadge) {
+      countBadge.textContent = String(nextList.length);
+    }
   });
   v.querySelectorAll<HTMLButtonElement>('[data-mf]').forEach((b) => b.addEventListener('click', () => { mailState.activeFolder = b.dataset.mf || 'INBOX'; mailState.selectedMsg = null; refreshMail(false); }));
   v.querySelectorAll<HTMLButtonElement>('[data-mflt]').forEach((b) => b.addEventListener('click', () => { mailState.filter = b.dataset.mflt || 'all'; renderMailView(); }));
-  const openMailByUid = async (uid: number, accountIdHint: string, forceModal: boolean) => {
-    const sum = mailState.messages.find((m) => m.uid === uid && (!accountIdHint || !m.accountId || m.accountId === accountIdHint));
-    if (sum) sum.seen = true;
-    const accId = accountIdHint || sum?.accountId || msgAccountId;
-    const folderPath = sum?.folder || mailState.activeFolder;
-    const readerEl = v.querySelector('.mail-col-reader');
-    if (readerEl && !forceModal) {
-      readerEl.innerHTML = '<div style="margin:auto;text-align:center;padding:30px;" class="t-muted"><div style="font-size:2rem;margin-bottom:8px;">⏳</div>Ouverture du message en cours…</div>';
-    }
-    try {
-      const loaded = await rustApi.mailFetchBody(accId, folderPath, uid);
-      loaded.accountId = accId;
-      loaded.accountEmail = sum?.accountEmail || mailState.accounts.find((a) => a.id === accId)?.email || '';
-      mailState.selectedMsg = loaded;
-      renderMailView();
-      if (forceModal || readingPane === 'off') {
-        openMailReaderModal(loaded);
-      }
-    } catch (e) { showToast('Impossible de charger ce message : ' + String(e)); }
-  };
-  v.querySelectorAll<HTMLElement>('[data-muid]').forEach((el) => {
-    const uid = Number(el.dataset.muid);
-    const accHint = el.dataset.macc || '';
-    el.addEventListener('click', () => openMailByUid(uid, accHint, false));
-    el.addEventListener('dblclick', () => openMailByUid(uid, accHint, true));
-  });
   v.querySelector('#mRep')?.addEventListener('click', () => msg && openComposeModal({ to: msg.from, subject: msg.subject.startsWith('Re:') ? msg.subject : `Re: ${msg.subject}`, isReply: true, quote: msg.text }));
   v.querySelector('#mRepAll')?.addEventListener('click', () => {
     if (!msg) return;
@@ -1517,15 +1611,9 @@ function renderMailView() {
   v.querySelector('#mFwd')?.addEventListener('click', () => msg && openComposeModal({ to: '', subject: `Tr: ${msg.subject}`, isReply: true, quote: msg.text }));
   v.querySelector('#mOpenDraftsBtn')?.addEventListener('click', () => openDraftsModal());
   v.querySelector('#mOpenOutboxBtn')?.addEventListener('click', () => openOutboxModal());
-  v.querySelector('#mLoadOlderBtn')?.addEventListener('click', async () => {
-    mailPrefs.messageLimit = Math.min(400, (mailPrefs.messageLimit || 40) + 40);
-    await rustApi.storeSet('mail_prefs', mailPrefs);
-    showToast(`⏳ Chargement des ${mailPrefs.messageLimit} derniers messages…`);
-    refreshMail(false);
-  });
   v.querySelector('#mShowRemoteImgs')?.addEventListener('click', () => {
     if (!msg) return;
-    allowRemoteImagesUids.add(`${mailState.activeAccountId}:${msg.uid}`);
+    allowRemoteImagesUids.add(`${msgAccountId}:${msg.uid}`);
     renderMailView();
   });
   v.querySelector('#mToggleSeenBtn')?.addEventListener('click', async () => {
@@ -1613,7 +1701,10 @@ function renderMailView() {
 }
 
 async function openAccountModal(existing?: MailAccount, focusPassword = false) {
-  const providers = await rustApi.mailProviders();
+  const providers = await rustApi.mailProviders().catch(() => ({
+    gmail: { label: 'Gmail (Google)', imapHost: 'imap.gmail.com', imapPort: 993, imapSecure: true, smtpHost: 'smtp.gmail.com', smtpPort: 465, smtpSecure: true, hint: 'Mot de passe d’application Google requis.' },
+    custom: { label: 'Autre fournisseur', imapHost: '', imapPort: 993, imapSecure: true, smtpHost: '', smtpPort: 465, smtpSecure: true, hint: 'Renseignez vos serveurs IMAP/SMTP.' }
+  }) as Record<string, MailProvider>);
   const isEdit = Boolean(existing?.id);
   let sigHtmlDraft = existing?.signatureHtml || '';
   const initialAuthType: 'password' | 'oauth2' = existing?.authType === 'oauth2' ? 'oauth2' : 'password';
@@ -3102,13 +3193,13 @@ async function renderSettingsView() {
       appSettings.lang = chosen;
       appSettings.langChosen = true;
       applySuiteLanguage(chosen);
-      await rustApi.storeSet('settings', appSettings);
       closeModal();
+      await rustApi.storeSet('settings', appSettings).catch(() => false);
     });
   }
 
   // If opened by double-clicking a file in Windows Explorer, open it right away!
-  const startupFile = await rustApi.takeStartupFile();
+  const startupFile = await rustApi.takeStartupFile().catch(() => null);
   if (startupFile) await routeOpenedFile(startupFile);
 
   // Silent automatic update check at startup against https://toolityy.com/updates/toolityy-suite.json
